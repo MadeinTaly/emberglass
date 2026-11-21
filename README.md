@@ -23,7 +23,7 @@ The APK is about 230 KB. It is plain Java and OpenGL ES, plus a few hundred line
 | USB ID | Examples | Status |
 |---|---|---|
 | `0bda:5840` | Tiny1-C modules | Tested: video, temperatures and camera commands |
-| `0bda:5830` | InfiRay P2 Pro, Topdon TC001 | Same module and protocol, untested |
+| `0bda:5830` | InfiRay P2 Pro, Topdon TC001 | Video and temperatures confirmed by a user report ([#1](../../issues/1)); camera commands untested |
 
 Other Tiny1-C based cameras with a `256x384` YUYV stream will probably work too. Reports are welcome.
 
