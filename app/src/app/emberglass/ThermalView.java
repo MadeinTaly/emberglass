@@ -27,7 +27,7 @@ final class ThermalView extends FrameLayout {
     private final View marks;
     private final Overlay overlay;
     private final Runnable onFrame;
-    private volatile float k = 1, ox, oy;   // letterbox: image px -> view px
+    private float k = 1, ox, oy;   // letterbox: image px -> view px (UI thread only; the GL thread computes its own)
     private volatile int viewW = 1, viewH = 1;   // set on the UI thread; GPU, overlay and touch all fit from it
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
@@ -50,7 +50,7 @@ final class ThermalView extends FrameLayout {
     /** A "Clear areas" chip on the image, shown while there are areas: one tap away, not in a menu. */
     void clearAreas(Runnable action, boolean landscape) {
         android.widget.Button b = new android.widget.Button(getContext());
-        b.setText("Clear areas");
+        b.setText(R.string.btn_clear_areas);
         b.setAllCaps(false);
         b.setTextSize(14);
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -123,30 +123,61 @@ final class ThermalView extends FrameLayout {
         flash.setBackgroundColor(0xffffffff);
         flash.setAlpha(0);
         addView(flash, new LayoutParams(-1, -1));
+        marks.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        flash.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        gl.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        setContentDescription(c.getString(R.string.desc_thermal));
         onFrame = () -> { gl.requestRender(); marks.postInvalidateOnAnimation(); };
         setOnTouchListener(this::touch);
     }
 
-    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); th.listeners.add(onFrame); gl.onResume(); }
+    private boolean attached, active = true, running;
 
-    @Override protected void onDetachedFromWindow() { th.listeners.remove(onFrame); gl.onPause(); super.onDetachedFromWindow(); }
+    /** Follows the activity's started state: the GL thread and frame listener only run while visible. */
+    void setActive(boolean on) { active = on; sync(); }
 
-    /** Letterbox of the displayed image inside the view, same for the GPU and the overlay. */
-    private void fit() {
-        int w = viewW, h = viewH;
-        float ow = th.outW(), oh = th.outH();
-        k = Math.min(w / ow, h / oh);
-        ox = (w - ow * k) / 2;
-        oy = (h - oh * k) / 2;
+    private void sync() {
+        boolean run = attached && active;
+        if (run == running) return;
+        running = run;
+        if (run) { th.listeners.add(onFrame); gl.onResume(); }
+        else { th.listeners.remove(onFrame); gl.onPause(); }
     }
 
+    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); attached = true; sync(); }
+
+    @Override protected void onDetachedFromWindow() { attached = false; sync(); super.onDetachedFromWindow(); }
+
+    /** Letterbox of the displayed image inside the view, same for the GPU and the overlay. UI thread. */
+    private void fit() {
+        float[] f = fit(viewW, viewH, uiFit);
+        k = f[0]; ox = f[1]; oy = f[2];
+    }
+
+    /** {scale, x offset, y offset} of the image letterboxed in a w x h area, written into out; each thread passes its own buffer. */
+    private float[] fit(int w, int h, float[] out) {
+        float ow = th.outW(), oh = th.outH();
+        float kk = Math.min(w / ow, h / oh);
+        out[0] = kk; out[1] = (w - ow * kk) / 2; out[2] = (h - oh * kk) / 2;
+        return out;
+    }
+
+    private final float[] uiFit = new float[3];   // UI thread's buffer; the renderer has its own
+
     private boolean touch(View v, MotionEvent e) {
-        if (e.getAction() == MotionEvent.ACTION_DOWN) { downX = curX = e.getX(); downY = curY = e.getY(); dragging = true; return true; }
-        if (e.getAction() == MotionEvent.ACTION_MOVE) { curX = e.getX(); curY = e.getY(); marks.invalidate(); return true; }
-        if (e.getAction() == MotionEvent.ACTION_CANCEL) { dragging = false; marks.invalidate(); return true; }
-        if (e.getAction() != MotionEvent.ACTION_UP || tap == null) return true;
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN: downX = curX = e.getX(); downY = curY = e.getY(); dragging = true; return true;
+            case MotionEvent.ACTION_MOVE: if (dragging) { curX = e.getX(); curY = e.getY(); marks.invalidate(); } return true;
+            case MotionEvent.ACTION_POINTER_DOWN:   // a second finger: not a tap or a box, drop the gesture
+            case MotionEvent.ACTION_CANCEL: dragging = false; marks.invalidate(); return true;
+            case MotionEvent.ACTION_UP: break;
+            default: return true;
+        }
+        if (!dragging) return true;   // gesture was cancelled
         dragging = false;
         marks.invalidate();
+        performClick();
+        if (tap == null) return true;
         fit();
         boolean drag = Math.hypot(e.getX() - downX, e.getY() - downY) > 12 * getResources().getDisplayMetrics().density;
         tap.onTap(px(downX, ox, th.outW()), px(downY, oy, th.outH()), px(e.getX(), ox, th.outW()), px(e.getY(), oy, th.outH()), drag);
@@ -193,6 +224,9 @@ final class ThermalView extends FrameLayout {
 
     private final class Renderer implements GLSurfaceView.Renderer {
         private final int bg;
+        // uniform/attribute locations, looked up once per GL context in onSurfaceCreated
+        private int uVals, uCurve, uLut, uLo, uHi, uEq, uIso, uAlarm, uBld, uDew, uMold, uAlarmC, uDewC, uMoldC, aPos, aUv;
+        private final float[] fitBuf = new float[3];
         private int prog, texVals, texCurve, texLut, lutPalette = -1, w, h;
         private final FloatBuffer vals = ByteBuffer.allocateDirect(Thermal.W * Thermal.H * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
         private final FloatBuffer curve = ByteBuffer.allocateDirect(Thermal.CURVE_BINS * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -203,6 +237,11 @@ final class ThermalView extends FrameLayout {
 
         @Override public void onSurfaceCreated(GL10 unused, EGLConfig cfg) {
             prog = link(VS, FS);
+            uVals = loc("uVals"); uCurve = loc("uCurve"); uLut = loc("uLut"); uLo = loc("uLo"); uHi = loc("uHi");
+            uEq = loc("uEq"); uIso = loc("uIso"); uAlarm = loc("uAlarm"); uBld = loc("uBld"); uDew = loc("uDew");
+            uMold = loc("uMold"); uAlarmC = loc("uAlarmC"); uDewC = loc("uDewC"); uMoldC = loc("uMoldC");
+            aPos = GLES30.glGetAttribLocation(prog, "aPos");
+            aUv = GLES30.glGetAttribLocation(prog, "aUv");
             int[] t = new int[3];
             GLES30.glGenTextures(3, t, 0);
             texVals = t[0]; texCurve = t[1]; texLut = t[2];
@@ -215,10 +254,12 @@ final class ThermalView extends FrameLayout {
             lutPalette = -1;
         }
 
-        @Override public void onSurfaceChanged(GL10 unused, int width, int height) { w = width; h = height; }
+        @Override public void onSurfaceChanged(GL10 unused, int width, int height) { w = Math.max(1, width); h = Math.max(1, height); }
 
         @Override public void onDrawFrame(GL10 unused) {
             GLES30.glViewport(0, 0, w, h);
+            float[] f = fit(w, h, fitBuf);   // local letterbox: k/ox/oy belong to the UI thread
+            float k = f[0], ox = f[1], oy = f[2];
             GLES30.glClearColor(((bg >> 16) & 255) / 255f, ((bg >> 8) & 255) / 255f, (bg & 255) / 255f, 1);
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT);
             if (th.notice() != null) return;   // nothing stale on screen
@@ -229,7 +270,6 @@ final class ThermalView extends FrameLayout {
                 curve.clear(); curve.put(th.viewCurve).flip();
                 lo = th.viewLo; hi = th.viewHi; eq = th.viewEq;
             }
-            fit();
             int vw = Math.round(th.outW() * k), vh = Math.round(th.outH() * k);
             GLES30.glViewport(Math.round(ox), Math.round(h - oy - vh), vw, vh);
             GLES30.glUseProgram(prog);
@@ -248,21 +288,20 @@ final class ThermalView extends FrameLayout {
                 lut.flip();
                 GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, 256, 1, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, lut);
             }
-            u1i("uVals", 0); u1i("uCurve", 1); u1i("uLut", 2);
-            u1f("uLo", lo); u1f("uHi", hi); u1i("uEq", eq ? 1 : 0);
-            u1i("uIso", th.alarmOn ? 1 : 0); u1f("uAlarm", th.alarmC);
-            u1i("uBld", th.buildingOn ? 1 : 0); u1f("uDew", th.dewC); u1f("uMold", th.moldC);
-            u3("uAlarmC", Thermal.ALARM_COLOR); u3("uDewC", Thermal.CONDENSATION_COLOR); u3("uMoldC", Thermal.MOLD_COLOR);
+            GLES30.glUniform1i(uVals, 0); GLES30.glUniform1i(uCurve, 1); GLES30.glUniform1i(uLut, 2);
+            GLES30.glUniform1f(uLo, lo); GLES30.glUniform1f(uHi, hi); GLES30.glUniform1i(uEq, eq ? 1 : 0);
+            GLES30.glUniform1i(uIso, th.alarmOn ? 1 : 0); GLES30.glUniform1f(uAlarm, th.alarmC);
+            GLES30.glUniform1i(uBld, th.buildingOn ? 1 : 0); GLES30.glUniform1f(uDew, th.dewC); GLES30.glUniform1f(uMold, th.moldC);
+            u3(uAlarmC, Thermal.ALARM_COLOR); u3(uDewC, Thermal.CONDENSATION_COLOR); u3(uMoldC, Thermal.MOLD_COLOR);
             // quad corners: screen (x, y) -> displayed image (0..outW, 0..outH) -> sensor uv, so rotation/mirror is free
             float ow = th.outW(), oh = th.outH();
-            float[][] corners = {{-1, -1, 0, oh}, {1, -1, ow, oh}, {-1, 1, 0, 0}, {1, 1, ow, 0}};
             quad.clear();
-            for (float[] c : corners) {
-                float[] s = th.toSensorF(c[2], c[3]);
-                quad.put(c[0]).put(c[1]).put(s[0] / Thermal.W).put(s[1] / Thermal.H);
+            for (int i = 0; i < 4; i++) {   // corners in strip order: (-1,-1) (1,-1) (-1,1) (1,1)
+                float sx = (i & 1) == 0 ? -1 : 1, sy = i < 2 ? -1 : 1;
+                float[] s = th.toSensorF(sx < 0 ? 0 : ow, sy < 0 ? oh : 0);
+                quad.put(sx).put(sy).put(s[0] / Thermal.W).put(s[1] / Thermal.H);
             }
             quad.flip();
-            int aPos = GLES30.glGetAttribLocation(prog, "aPos"), aUv = GLES30.glGetAttribLocation(prog, "aUv");
             quad.position(0);
             GLES30.glVertexAttribPointer(aPos, 2, GLES30.GL_FLOAT, false, 16, quad);
             GLES30.glEnableVertexAttribArray(aPos);
@@ -272,10 +311,9 @@ final class ThermalView extends FrameLayout {
             GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4);
         }
 
-        private void u1i(String n, int v) { GLES30.glUniform1i(GLES30.glGetUniformLocation(prog, n), v); }
-        private void u1f(String n, float v) { GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, n), v); }
-        private void u3(String n, int c) {
-            GLES30.glUniform3f(GLES30.glGetUniformLocation(prog, n), ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f);
+        private int loc(String n) { return GLES30.glGetUniformLocation(prog, n); }
+        private void u3(int loc, int c) {
+            GLES30.glUniform3f(loc, ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f);
         }
 
         private void texture(int t, int filter) {

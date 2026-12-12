@@ -60,7 +60,7 @@ TPD ids:
 
 | Id | Parameter | Notes |
 |---|---|---|
-| 0 | Distance | Scale disputed: 1/163.835 m or 1/128 m. |
+| 0 | Distance | Scale disputed: 1/163.835 m or 1/128 m. Emberglass uses 1/128 m. |
 | 1 | Reflected temperature | Kelvin. |
 | 2 | Atmospheric temperature | Kelvin. |
 | 3 | Emissivity | Scale disputed: /127 or /129. Calibrate by read-back. |
@@ -178,7 +178,7 @@ Whether the camera-side emissivity and distance settings change the raw temperat
 ## Software techniques that unlock the hardware
 
 - **Software flat-field:** average 32 frames of a uniform wall. Beats the shutter: it also corrects window specks and vignetting.
-- **Radiometric recording:** FFV1 `gray16le` 256x192 in MKV, about 1.2 GB per hour.
+- **Radiometric recording:** FFV1 `gray16le` 256x192 in MKV, about 1.2 GB per hour. Emberglass currently writes the uncompressed frames instead (`*_256x192_u16le.raw`, up to about 8.8 GB per hour at 25 fps).
 - **Temporal denoise and super-resolution:** run on the phone. Not done on the camera.
 
 ## Sources

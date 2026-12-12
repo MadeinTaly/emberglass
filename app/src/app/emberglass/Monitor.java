@@ -2,7 +2,8 @@ package app.emberglass;
 
 import android.graphics.Bitmap;
 import java.io.File;
-import java.io.FileWriter;
+import java.io.FileOutputStream;
+import java.io.OutputStreamWriter;
 import java.io.IOException;
 import java.io.Writer;
 import java.text.SimpleDateFormat;
@@ -33,7 +34,7 @@ final class Monitor {
     private boolean lastAlarm, gap;
     private File dir, csv;
     private Writer out;
-    private int rows;
+    private volatile int rows;
 
     Monitor(Engine e) { this.e = e; }
 
@@ -50,13 +51,12 @@ final class Monitor {
         dir.mkdirs();
         csv = new File(dir, "log_" + name + ".csv");
         try {
-            out = new FileWriter(csv);
-            StringBuilder h = new StringBuilder("time,elapsed_s,max_C,min_C,center_C,spot_C,max_x,max_y");
-            for (int i = 1; i <= Thermal.MAX_REGIONS; i++) h.append(",r").append(i).append("_min_C,r").append(i).append("_max_C,r").append(i).append("_avg_C");
-            h.append(",sensor_vtemp,alarm,event\n");
-            out.write(h.toString());
+            out = new OutputStreamWriter(new FileOutputStream(csv), java.nio.charset.StandardCharsets.UTF_8);
+            out.write(MonitorCsv.header(Thermal.MAX_REGIONS));   // one name per column of row()
             out.flush();
         } catch (IOException ex) {
+            if (out != null) try { out.close(); } catch (IOException ignored) { }
+            out = null;
             e.setStatus("log not created: " + ex.getMessage());
             return;
         }
@@ -65,6 +65,8 @@ final class Monitor {
         lastSnapshotMs = 0;
         rows = 0;
         lastFrames = -1;
+        lastAlarm = false;
+        gap = false;
         active = true;
         timer = Executors.newSingleThreadScheduledExecutor();
         task = timer.scheduleWithFixedDelay(this::tick, 0, Math.max(1, intervalSec), TimeUnit.SECONDS);
@@ -77,7 +79,8 @@ final class Monitor {
         active = false;
         if (task != null) task.cancel(false);
         if (timer != null) timer.shutdown();
-        try { out.close(); } catch (IOException ignored) { }
+        try { if (out != null) out.close(); } catch (IOException ignored) { }
+        out = null;
     }
 
     File file() { return csv; }
@@ -93,15 +96,33 @@ final class Monitor {
         write(row(null, text));
     }
 
-    private synchronized void tick() {
-        if (!active) return;
+    /**
+     * Runs on the timer thread. The sample is taken under the lock; the snapshot I/O (waiting up to 1.5 s for
+     * a frame, JPEG encoding, raw write) runs outside it, so event() from the main thread never waits for it.
+     */
+    private void tick() {
+        // an exception escaping a scheduled task cancels all later runs: monitoring would stop silently
+        try {
+            File snap;
+            synchronized (this) {
+                if (!active) return;
+                snap = sample();
+            }
+            if (snap != null) snapshot(snap);
+        } catch (RuntimeException ex) {
+            Debug.log("monitor tick: " + ex);
+        }
+    }
+
+    /** Takes one sample; returns the base name (without extension) of a time-lapse snapshot that is due, or null. */
+    private File sample() {
         Thermal th = e.th;
         boolean fresh = th.frames != lastFrames && !th.warming;
         lastFrames = th.frames;
         if (!fresh) {
             if (!gap) event("no data from the camera");
             gap = true;
-            return;
+            return null;
         }
         if (gap) event("data resumed");
         gap = false;
@@ -124,41 +145,48 @@ final class Monitor {
         long now = System.currentTimeMillis();
         if (snapshotMin > 0 && now - lastSnapshotMs >= snapshotMin * 60_000L) {
             lastSnapshotMs = now;
-            try {
-                String n = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date(now));
-                Bitmap b = th.freshBitmap(1500);
-                if (b != null) Engine.writeJpeg(b, new File(dir, n + ".jpg"));
-                e.writeRaw(new File(dir, n + ".raw"));
-            } catch (IOException ex) {
-                e.setStatus("snapshot failed: " + ex.getMessage());
+            return new File(dir, new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date(now)));
+        }
+        return null;
+    }
+
+    /** Time-lapse image and radiometric frame; called without the lock. */
+    private void snapshot(File base) {
+        try {
+            Bitmap b = e.th.freshBitmap(1500);
+            if (b == null) {   // no new frame in time (camera lost): save nothing rather than stale data
+                event(MonitorCsv.SNAPSHOT_NO_FRAME);
+                return;
             }
+            Engine.writeJpeg(b, new File(base.getPath() + ".jpg"));
+            e.writeRaw(new File(base.getPath() + ".raw"));
+        } catch (IOException ex) {
+            e.setStatus("snapshot failed: " + ex.getMessage());
         }
     }
 
     private String row(float[][] rs, String event) {
         Thermal th = e.th;
         long now = System.currentTimeMillis();
-        StringBuilder b = new StringBuilder();
-        b.append(new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(new Date(now)))
-                .append(',').append(String.format(Locale.US, "%.1f", (now - startMs) / 1000f));
-        if (rs == null) {   // event-only row
-            for (int i = 0; i < 6 + 3 * Thermal.MAX_REGIONS + 5; i++) b.append(',');
-        } else {
-            b.append(String.format(Locale.US, ",%.2f,%.2f,%.2f,%.2f,%d,%d", th.max, th.min, th.center, th.spot, th.maxI % Thermal.W, th.maxI / Thermal.W));
-            for (int i = 0; i < Thermal.MAX_REGIONS; i++) {
-                if (i < rs.length) b.append(String.format(Locale.US, ",%.2f,%.2f,%.2f", rs[i][0], rs[i][1], rs[i][2]));
-                else b.append(",,,");
-            }
-            b.append(',').append(e.vtemp >= 0 ? String.valueOf(e.vtemp) : "").append(',').append(th.alarm ? 1 : 0)
-                    .append(String.format(Locale.US, ",%.2f", th.rate))
-                    .append(th.buildingOn && !Float.isNaN(th.fRsiMin) ? String.format(Locale.US, ",%.3f,%.2f", th.fRsiMin, th.dewC) : ",,");
+        java.util.TimeZone tz = java.util.TimeZone.getDefault();
+        if (rs == null) return MonitorCsv.eventRow(now, startMs, tz, Thermal.MAX_REGIONS, event);
+        StringBuilder b = MonitorCsv.prefix(now, startMs, tz);
+        b.append(String.format(Locale.US, ",%.2f,%.2f,%.2f,%.2f,%d,%d", th.max, th.min, th.center, th.spot, th.maxI % Thermal.W, th.maxI / Thermal.W));
+        for (int i = 0; i < Thermal.MAX_REGIONS; i++) {
+            if (i < rs.length) b.append(String.format(Locale.US, ",%.2f,%.2f,%.2f", rs[i][0], rs[i][1], rs[i][2]));
+            else b.append(",,,");
         }
-        b.append(',').append(event.replace(",", ";")).append('\n');
+        b.append(',').append(e.vtemp >= 0 ? String.valueOf(e.vtemp) : "").append(',').append(th.alarm ? 1 : 0)
+                .append(String.format(Locale.US, ",%.2f", th.rate))
+                .append(th.buildingOn && !Float.isNaN(th.fRsiMin) ? String.format(Locale.US, ",%.3f,%.2f", th.fRsiMin, th.dewC) : ",,");
+        b.append(',').append(MonitorCsv.field(event)).append('\n');
         return b.toString();
     }
 
     private void write(String line) {
-        try { out.write(line); out.flush(); } catch (IOException | NullPointerException ignored) { }
+        Writer w = out;
+        if (w == null) return;
+        try { w.write(line); w.flush(); } catch (IOException ignored) { }
     }
 
     String json() {
@@ -188,7 +216,7 @@ final class Monitor {
                 if ((float) ev[0] <= since) continue;
                 if (!first) b.append(',');
                 first = false;
-                b.append(String.format(Locale.US, "[%.1f,\"%s\"]", (float) ev[0], ((String) ev[1]).replace("\"", "'")));
+                b.append(String.format(Locale.US, "[%.1f,\"%s\"]", (float) ev[0], MonitorCsv.jsonText((String) ev[1])));
             }
         }
         return b.append("]}").toString();

@@ -25,8 +25,14 @@ final class Pro {
      */
     static double moldLimit(double airC, double rh) { return saturationTemp(rh / 100 * es(airC) / 0.8); }
 
-    /** Temperature factor of an inner surface: fRsi = (Tsi - Te) / (Ti - Te). */
-    static double fRsi(double surfaceC, double insideC, double outsideC) { return (surfaceC - outsideC) / (insideC - outsideC); }
+    /**
+     * Temperature factor of an inner surface: fRsi = (Tsi - Te) / (Ti - Te).
+     * NaN when inside and outside are equal (undefined; avoids Infinity in the UI and in JSON).
+     */
+    static double fRsi(double surfaceC, double insideC, double outsideC) {
+        double d = insideC - outsideC;
+        return Math.abs(d) < 1e-6 ? Double.NaN : (surfaceC - outsideC) / d;
+    }
 
     /** Thermography of the envelope needs a steady difference across it (EN 13187 suggests >= 10 K). */
     static boolean envelopeValid(double insideC, double outsideC) { return insideC - outsideC >= 10; }
@@ -36,10 +42,10 @@ final class Pro {
     /**
      * Electrical severity from a temperature rise, after NETA MTS Table 100.18.
      * vsAmbient: rise over ambient air; otherwise rise over a similar component under similar load.
-     * Returns 0 (below 1 C) to 4.
+     * Returns 0 (below 1 C, or NaN) to 4.
      */
     static int severity(double dT, boolean vsAmbient) {
-        if (dT < 1) return 0;
+        if (!(dT >= 1)) return 0;   // also NaN: not "major"
         if (vsAmbient) return dT <= 10 ? 1 : dT <= 20 ? 2 : dT <= 40 ? 3 : 4;
         return dT <= 3 ? 1 : dT <= 15 ? 2 : 4;   // similar components have no "monitor" class
     }

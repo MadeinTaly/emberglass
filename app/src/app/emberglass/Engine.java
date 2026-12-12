@@ -112,13 +112,18 @@ final class Engine implements Web.Commands {
     }
 
     /** Stops everything; the next get() starts fresh. */
-    void shutdown() {
-        synchronized (Engine.class) { if (instance == this) instance = null; }
-        stopped = true;
+    void shutdown() {   // idempotent: the activity and the service may both call it
+        synchronized (Engine.class) {
+            if (instance == this) instance = null;
+            if (stopped) return;
+            stopped = true;
+        }
         replaying = false;
         monitor.stop();
+        if (recorder.running()) recorder.stop();   // finishes the MP4 (else it stays pending and the thread loops)
         try { ctx.unregisterReceiver(usbReceiver); } catch (IllegalArgumentException ignored) { }
         closeCamera();
+        th.stop();
         if (web != null) web.stop();
         cmdThread.shutdownNow();
     }
@@ -150,6 +155,8 @@ final class Engine implements Web.Commands {
 
     private synchronized void openCamera(UsbDevice d) {
         if (cam != null || stopped) return;
+        // the permission broadcast can be spoofed on Android 8-12: never trust its "granted" extra alone
+        if (!usb.hasPermission(d)) { setStatus("USB permission denied"); return; }
         replaying = false;
         String id = String.format(Locale.US, "%04x:%04x", d.getVendorId(), d.getProductId());
         try {
@@ -164,21 +171,25 @@ final class Engine implements Web.Commands {
             reader.setPriority(Thread.MAX_PRIORITY);
             reader.start();
             cmdThread.execute(this::initCommands);
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {   // SecurityException / IllegalArgumentException from openDevice
             setStatus("camera " + id + ": " + e.getMessage());
         }
     }
 
     private void readLoop(Uvc u) {
         ByteBuffer buf = ByteBuffer.allocateDirect(u.frameSize);
-        while (true) {
+        // Stop as soon as this session is no longer the camera (closeCamera() clears cam before stopping the
+        // stream): the native reader is global, and once this thread is out of read() a replugged camera's
+        // start() succeeds, so calling read() again would steal the new stream's frames from its own reader.
+        while (cam == u) {
             int n = Uvc.read(buf);
-            if (n < 0) break;
+            if (n < 0 || cam != u) break;
             buf.rewind();
             th.submit(buf);
         }
-        u.release();
         if (cam == u) { cam = null; tiny = null; }
+        // close the connection on the command thread: a Tiny controlTransfer may be running there right now
+        try { cmdThread.execute(u::release); } catch (java.util.concurrent.RejectedExecutionException e) { u.release(); }
     }
 
     /**
@@ -309,6 +320,7 @@ final class Engine implements Web.Commands {
             case "ffc": onCam(t -> t.ffc()); monitor.event("manual FFC"); break;
             case "gain": {
                 int g = v == null ? (gain == 1 ? 0 : 1) : Integer.parseInt(v);
+                if (g != 0 && g != 1) throw new IllegalArgumentException("gain: 0 or 1");
                 onCam(t -> { t.setTpd(Tiny.TPD_GAIN, g); gain = t.getTpd(Tiny.TPD_GAIN); });
                 monitor.event(g == 1 ? "gain high" : "gain low");
                 break;
@@ -355,39 +367,48 @@ final class Engine implements Web.Commands {
         keepAlive(backgroundStream);
     }
 
-    /** The foreground service holds CPU and Wi-Fi while monitoring or background streaming needs them. */
+    /**
+     * The foreground service holds CPU and Wi-Fi while monitoring or background streaming needs them.
+     * stopService() only once it is in the foreground: right after startForegroundService() it would kill
+     * the app ("did not then call startForeground"); a service still starting stops itself in onStartCommand.
+     */
     void keepAlive(boolean on) {
         Intent i = new Intent(ctx, MonitorService.class);
         try {
             if (on) { if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i); else ctx.startService(i); }
-            else ctx.stopService(i);
+            else if (MonitorService.inForeground) ctx.stopService(i);
         } catch (RuntimeException e) {   // not allowed from the background on recent Android: retried when the app opens
             setStatus("background service: " + e.getMessage());
         }
     }
 
     @Override public String statusJson() {
-        return th.json() + String.format(Locale.US,
-                ",\"status\":\"%s\",\"gain\":\"%s\",\"emissivity\":%s,\"sensorVtemp\":%d,\"shutterVtemp\":%d,"
-                        + "\"serial\":\"%s\",\"firmware\":\"%s\",\"corrections\":{\"emissivity\":%.2f,\"reflectedC\":%.1f,"
-                        + "\"ambientC\":%.1f,\"distanceM\":%.2f},\"monitor\":%s}",
-                status.replace("\"", "'"), gain == 1 ? "high" : gain == 0 ? "low" : "?",
-                emissivity > 0 ? String.format(Locale.US, "%.2f", emissivity / 128f) : "null",
-                vtemp, shutterVtemp, serial.replace("\"", ""), firmware.replace("\"", ""),
-                corrEmissivity, corrReflectedC, corrAmbientC, corrDistanceM, monitor.json() + recorderJson());
-    }
-
-    private String recorderJson() {
-        return String.format(Locale.US, ",\"recording\":{\"on\":%b,\"codec\":\"%s\",\"seconds\":%d,\"frames\":%d,\"raw\":%b}",
-                recorder.running(), recorder.codecName, recorder.running() ? (System.currentTimeMillis() - recorder.startMs) / 1000 : 0,
-                recorder.frames, recordRaw);
+        StringBuilder b = new StringBuilder(4096);
+        th.json(b);
+        b.append(",\"status\":").append(Http.json(status))
+                .append(",\"gain\":\"").append(gain == 1 ? "high" : gain == 0 ? "low" : "?")
+                .append("\",\"emissivity\":");
+        if (emissivity > 0) Fmt.fixed(b, emissivity / 128f, 2); else b.append("null");
+        b.append(",\"sensorVtemp\":").append(vtemp).append(",\"shutterVtemp\":").append(shutterVtemp)
+                .append(",\"serial\":").append(Http.json(serial)).append(",\"firmware\":").append(Http.json(firmware))
+                .append(",\"corrections\":{\"emissivity\":");
+        Fmt.fixed(b, corrEmissivity, 2).append(",\"reflectedC\":");
+        Fmt.fixed(b, corrReflectedC, 1).append(",\"ambientC\":");
+        Fmt.fixed(b, corrAmbientC, 1).append(",\"distanceM\":");
+        Fmt.fixed(b, corrDistanceM, 2).append("},\"monitor\":").append(monitor.json());
+        boolean rec = recorder.running();
+        b.append(",\"recording\":{\"on\":").append(rec).append(",\"codec\":").append(Http.json(String.valueOf(recorder.codecName)))
+                .append(",\"seconds\":").append(rec ? (System.currentTimeMillis() - recorder.startMs) / 1000 : 0)
+                .append(",\"frames\":").append(recorder.frames).append(",\"raw\":").append(recordRaw).append("}}");
+        return b.toString();
     }
 
     /** Camera and measurement settings, for photo and video metadata. */
     String photoMetaJson() {
-        return String.format(Locale.US, "{\"serial\":\"%s\",\"firmware\":\"%s\",\"usb\":\"%s\",\"range\":\"%s\","
+        Uvc u = cam;
+        return String.format(Locale.US, "{\"serial\":%s,\"firmware\":%s,\"usb\":%s,\"range\":\"%s\","
                         + "\"cameraEmissivity\":%s,\"emissivity\":%.2f,\"reflectedC\":%.1f,\"ambientC\":%.1f,\"distanceM\":%.2f}",
-                serial.replace("\"", ""), firmware.replace("\"", ""), cam != null ? cam.info.replace("\"", "") : "",
+                Http.json(serial), Http.json(firmware), Http.json(u != null ? u.info : ""),
                 gain == 1 ? "high gain -15..150 C" : gain == 0 ? "low gain 50..550 C" : "unknown",
                 emissivity > 0 ? String.format(Locale.US, "%.3f", emissivity / 128f) : "null",
                 corrEmissivity, corrReflectedC, corrAmbientC, corrDistanceM);
@@ -495,7 +516,9 @@ final class Engine implements Web.Commands {
                 break;
             case "remoteControl": remoteControl = on(v); break;
             case "webPin":
-                if (!v.matches("\\d{0,8}")) throw new IllegalArgumentException("PIN: up to 8 digits");
+                // new PINs: 4 to 8 digits; a shorter PIN saved by an older version still loads (better than none)
+                if (!v.matches("\\d{0,8}") || persist && !v.isEmpty() && !v.matches("\\d{4,8}"))
+                    throw new IllegalArgumentException("PIN: 4 to 8 digits");
                 webPin = v;
                 break;
             case "emissivity": corrEmissivity = range(v, 0.01f, 1f); corrSet = true; pushCorrections(); break;
@@ -579,11 +602,13 @@ final class Engine implements Web.Commands {
     private String saveTiff(String name, java.util.Date when) throws IOException {
         short[] raw;
         synchronized (th.frameLock) { raw = th.raw.clone(); }
-        int w = th.outW(), h = th.outH();
+        int q = th.quarter();   // one snapshot: turning the phone mid-save must not mix two orientations
+        boolean mirror = th.mirror;
+        int w = q % 2 == 0 ? Thermal.W : Thermal.H, h = q % 2 == 0 ? Thermal.H : Thermal.W;
         float[] c = new float[w * h];
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) {
-                int[] p = th.toSensor(x + 0.5f, y + 0.5f);
+                int[] p = Thermal.toSensor(x + 0.5f, y + 0.5f, q, mirror);
                 c[y * w + x] = (raw[p[1] * Thermal.W + p[0]] & 0xffff) / 64f - 273.15f;
             }
         String desc = "{\"format\":\"float32 degrees Celsius per pixel, oriented as displayed\",\"app\":\"Emberglass\","

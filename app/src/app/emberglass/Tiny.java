@@ -19,7 +19,7 @@ final class Tiny {
     Tiny(UsbDeviceConnection c) { this.c = c; }
 
     private void waitReady(long timeoutMs) throws IOException {
-        long end = System.currentTimeMillis() + timeoutMs;
+        long end = android.os.SystemClock.uptimeMillis() + timeoutMs;
         byte[] b = new byte[1];
         while (true) {
             if (c.controlTransfer(0xC1, 0x44, 0x78, 0x200, b, 1, 1000) < 1) throw new IOException("status read failed");
@@ -27,8 +27,8 @@ final class Tiny {
                 if ((b[0] & 0xFC) != 0) throw new IOException("camera error 0x" + Integer.toHexString(b[0] & 0xff));
                 return;
             }
-            if (System.currentTimeMillis() > end) throw new IOException("camera busy (timeout)");
-            try { Thread.sleep(5); } catch (InterruptedException e) { throw new IOException(e); }
+            if (android.os.SystemClock.uptimeMillis() > end) throw new IOException("camera busy (timeout)");
+            try { Thread.sleep(5); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IOException(e); }
         }
     }
 
@@ -84,10 +84,18 @@ final class Tiny {
 
     /** Waits until the command channel answers (about 3 s after the stream starts on a cold camera). */
     void waitAlive(long timeoutMs) throws IOException {
-        long end = System.currentTimeMillis() + timeoutMs;
+        long end = android.os.SystemClock.uptimeMillis() + timeoutMs;
         while (true) {
-            try { waitReady(500); return; } catch (IOException e) {
-                if (System.currentTimeMillis() > end) throw e;
+            try {
+                synchronized (this) { waitReady(500); }   // do not interleave with another thread's command
+                return;
+            } catch (IOException e) {
+                if (android.os.SystemClock.uptimeMillis() > end || Thread.currentThread().isInterrupted()) throw e;
+            }
+            // a failed status read returns at once: do not hammer the bus while the camera boots
+            try { Thread.sleep(100); } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted", ie);
             }
         }
     }

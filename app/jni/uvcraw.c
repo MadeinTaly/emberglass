@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <pthread.h>
 
 // Many small URBs: phones often cannot allocate large contiguous kernel buffers (ENOMEM).
 // 24 URBs x 8 packets x 3072 B = 24 KB each; on ENOMEM the packets per URB halve down to 1.
@@ -18,8 +19,13 @@ static volatile int g_stop;
 static struct usbdevfs_urb *g_urb[NURB];
 static unsigned char *g_frame, *g_ready;
 static int g_len, g_fid = -1, g_bad, g_have;
+// g_lock guards the URB table and g_fd against stop() racing with the reader freeing them;
+// g_busy is set while a reader thread is inside read(), so a new start() cannot clobber its state.
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static volatile int g_busy;
 
 static void free_urb(struct usbdevfs_urb *u);
+static int read_frame(unsigned char *dst);
 
 static void finish(void) {
     if (!g_bad && g_len == g_fsize) {
@@ -49,18 +55,24 @@ static void payload(const unsigned char *p, int n) {
     if (fl & 0x02) finish();
 }
 
+/** Frees all buffers. Only safe once no URB can be reaped any more (all reaped, or the fd is dead). */
 static void release(void) {
+    pthread_mutex_lock(&g_lock);
     for (int i = 0; i < NURB; i++) { free_urb(g_urb[i]); g_urb[i] = NULL; }
     free(g_frame);
     free(g_ready);
     g_frame = g_ready = NULL;
     g_fd = -1;
+    g_nurb = 0;
+    g_inflight = 0;
+    pthread_mutex_unlock(&g_lock);
 }
 
 static struct usbdevfs_urb *make_urb(int ep, int npkt) {
     struct usbdevfs_urb *u;
     if (g_iso) {
         u = calloc(1, sizeof(*u) + npkt * sizeof(struct usbdevfs_iso_packet_desc));
+        if (!u) return NULL;
         u->type = USBDEVFS_URB_TYPE_ISO;
         u->flags = USBDEVFS_URB_ISO_ASAP;
         u->number_of_packets = npkt;
@@ -68,11 +80,13 @@ static struct usbdevfs_urb *make_urb(int ep, int npkt) {
         for (int k = 0; k < npkt; k++) u->iso_frame_desc[k].length = g_pkt;
     } else {
         u = calloc(1, sizeof(*u));
+        if (!u) return NULL;
         u->type = USBDEVFS_URB_TYPE_BULK;
         u->buffer_length = g_pkt;
     }
     u->endpoint = ep;
     u->buffer = malloc(u->buffer_length);
+    if (!u->buffer) { free(u); return NULL; }
     return u;
 }
 
@@ -83,38 +97,51 @@ static void abort_all(void) {
     for (int i = 0; i < g_nurb; i++) if (g_urb[i]) ioctl(g_fd, USBDEVFS_DISCARDURB, g_urb[i]);
     while (g_inflight > 0) {
         struct usbdevfs_urb *u;
-        if (ioctl(g_fd, USBDEVFS_REAPURB, &u)) break;
+        if (ioctl(g_fd, USBDEVFS_REAPURB, &u)) {
+            if (errno == EINTR) continue;
+            break;   // device gone: the kernel dropped the URBs, nothing writes to our buffers any more
+        }
         g_inflight--;
     }
-    for (int i = 0; i < NURB; i++) { free_urb(g_urb[i]); g_urb[i] = NULL; }
-    free(g_frame); free(g_ready);
-    g_frame = g_ready = NULL;
-    g_fd = -1;
+    release();
 }
 
-/** Returns 0, or -errno; on success *npkt_out / *nurb_out tell what the kernel accepted. */
+/** Returns 0, or -errno (-EBUSY while the previous reader has not returned); layout() tells what the kernel accepted. */
 JNIEXPORT jint JNICALL
 Java_app_emberglass_Uvc_start(JNIEnv *e, jclass c, jint fd, jint ep, jint iso, jint pkt, jint fsize) {
+    (void) e; (void) c;
+    if (fd < 0 || pkt <= 0 || fsize <= 0) return -EINVAL;
+    if (g_busy) return -EBUSY;   // the previous stream's reader has not returned yet
+    // Leftovers of a stream that ended with an error (device gone): its fd is closed, free them now.
+    release();
     g_fd = fd; g_iso = iso; g_pkt = pkt; g_fsize = fsize;
-    g_stop = 0; g_inflight = 0; g_len = 0; g_fid = -1; g_bad = 0; g_have = 0; g_nurb = 0;
-    memset(g_urb, 0, sizeof(g_urb));
+    g_stop = 0; g_inflight = 0; g_len = 0; g_fid = -1; g_bad = 0; g_have = 0; g_nurb = 0; g_npkt = 0;
     g_frame = malloc(fsize);
     g_ready = malloc(fsize);
+    if (!g_frame || !g_ready) { release(); return -ENOMEM; }
     // first URB: find a packet count the kernel accepts
     int err = 0;
     for (g_npkt = iso ? NPKT_MAX : 1; g_npkt >= 1; g_npkt /= 2) {
         struct usbdevfs_urb *u = make_urb(ep, g_npkt);
-        if (ioctl(fd, USBDEVFS_SUBMITURB, u) == 0) { g_urb[0] = u; g_inflight = 1; g_nurb = 1; break; }
+        if (!u) { err = ENOMEM; break; }
+        int r;
+        do r = ioctl(fd, USBDEVFS_SUBMITURB, u); while (r && errno == EINTR);
+        if (r == 0) { g_urb[0] = u; g_inflight = 1; g_nurb = 1; break; }
         err = errno;
         free_urb(u);
         if (err != ENOMEM || !iso) break;
     }
-    if (g_nurb == 0) { abort_all(); return -err; }
+    if (g_nurb == 0) { abort_all(); return err ? -err : -EIO; }
     // the rest: stop adding when the kernel runs out, two in flight are enough to stream
     for (int i = 1; i < NURB; i++) {
         struct usbdevfs_urb *u = make_urb(ep, g_npkt);
-        if (ioctl(fd, USBDEVFS_SUBMITURB, u)) {
-            err = errno;
+        int r = -1;
+        err = ENOMEM;
+        if (u) {
+            do r = ioctl(fd, USBDEVFS_SUBMITURB, u); while (r && errno == EINTR);
+            if (r) err = errno;
+        }
+        if (r) {
             free_urb(u);
             if (err == ENOMEM && g_nurb >= 2) break;
             abort_all();
@@ -129,25 +156,43 @@ Java_app_emberglass_Uvc_start(JNIEnv *e, jclass c, jint fd, jint ep, jint iso, j
 
 /** URBs in flight and packets per URB, for the status line. */
 JNIEXPORT jint JNICALL
-Java_app_emberglass_Uvc_layout(JNIEnv *e, jclass c) { return g_nurb * 100 + g_npkt; }
+Java_app_emberglass_Uvc_layout(JNIEnv *e, jclass c) { (void) e; (void) c; return g_nurb * 100 + g_npkt; }
 
 // Blocks until one complete frame is copied into the direct buffer. Returns its size, or <0.
 JNIEXPORT jint JNICALL
 Java_app_emberglass_Uvc_read(JNIEnv *e, jclass c, jobject buf) {
-    unsigned char *dst = (*e)->GetDirectBufferAddress(e, buf);
+    (void) c;
+    unsigned char *dst = buf ? (*e)->GetDirectBufferAddress(e, buf) : NULL;
+    if (!dst || (*e)->GetDirectBufferCapacity(e, buf) < g_fsize) return -EINVAL;
+    if (g_fd < 0 || !g_ready) return -1;
+    g_busy = 1;
+    int ret = read_frame(dst);
+    g_busy = 0;
+    return ret;
+}
+
+/** Ends a stream that failed while reading; buffers stay until the next start() (the fd is closed by then). */
+static int fail(int err) {
+    pthread_mutex_lock(&g_lock);
+    g_fd = -1;
+    pthread_mutex_unlock(&g_lock);
+    return err < 0 ? err : -EIO;
+}
+
+static int read_frame(unsigned char *dst) {
     while (!g_have) {
         struct usbdevfs_urb *u;
         if (ioctl(g_fd, USBDEVFS_REAPURB, &u)) {
             if (errno == EINTR) continue;
-            return -errno;  // device gone: URBs are already dead, buffers are leaked on purpose
+            // device gone: the kernel already dropped the URBs; the buffers are freed by the next start()
+            return fail(-errno);
         }
         g_inflight--;
         if (g_stop) {
-            if (g_inflight == 0) release();
-            if (g_fd < 0) return -1;
+            if (g_inflight == 0) { release(); return -1; }
             continue;
         }
-        if (u->status == -ENODEV || u->status == -ESHUTDOWN) return u->status;
+        if (u->status == -ENODEV || u->status == -ESHUTDOWN) return fail(u->status);
         if (g_iso) {
             for (int k = 0; k < u->number_of_packets; k++) {
                 struct usbdevfs_iso_packet_desc *d = &u->iso_frame_desc[k];
@@ -158,7 +203,9 @@ Java_app_emberglass_Uvc_read(JNIEnv *e, jclass c, jobject buf) {
         }
         u->status = 0;
         u->actual_length = 0;
-        if (ioctl(g_fd, USBDEVFS_SUBMITURB, u)) return -errno;
+        int r;
+        do r = ioctl(g_fd, USBDEVFS_SUBMITURB, u); while (r && errno == EINTR);
+        if (r) return fail(-errno);
         g_inflight++;
     }
     memcpy(dst, g_ready, g_fsize);
@@ -169,8 +216,12 @@ Java_app_emberglass_Uvc_read(JNIEnv *e, jclass c, jobject buf) {
 // Called from another thread: cancels the URBs; the reader thread frees them and returns -1.
 JNIEXPORT void JNICALL
 Java_app_emberglass_Uvc_stop(JNIEnv *e, jclass c) {
-    if (g_fd < 0) return;
-    g_stop = 1;
-    for (int i = 0; i < g_nurb; i++)
-        if (g_urb[i]) ioctl(g_fd, USBDEVFS_DISCARDURB, g_urb[i]);
+    (void) e; (void) c;
+    pthread_mutex_lock(&g_lock);
+    if (g_fd >= 0) {
+        g_stop = 1;
+        for (int i = 0; i < g_nurb; i++)
+            if (g_urb[i]) ioctl(g_fd, USBDEVFS_DISCARDURB, g_urb[i]);
+    }
+    pthread_mutex_unlock(&g_lock);
 }

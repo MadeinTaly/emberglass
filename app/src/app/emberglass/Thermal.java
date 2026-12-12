@@ -62,9 +62,12 @@ final class Thermal {
     }
 
     /** Displayed-image pixel to sensor pixel (inverse of toDisplay), clamped to the sensor. */
-    int[] toSensor(float dx, float dy) {
+    int[] toSensor(float dx, float dy) { return toSensor(dx, dy, quarter(), mirror); }
+
+    /** As toSensor, for a given rotation and mirror (snapshot them once to map a whole image consistently). */
+    static int[] toSensor(float dx, float dy, int quarter, boolean mirror) {
         float x, y;
-        switch (quarter()) {
+        switch (quarter & 3) {
             case 1: x = dy; y = H - dx; break;
             case 2: x = W - dx; y = H - dy; break;
             case 3: x = W - dy; y = dx; break;
@@ -85,7 +88,9 @@ final class Thermal {
     private static final int BINS = 512;
     private final int[] hist = new int[BINS];
     private final float[] eqMap = new float[BINS];   // palette index per bin, smoothed over time
-    private boolean eqReady;
+    private boolean eqReady;   // processing thread only
+    /** Set by resetStream() (any thread); the processing thread then restarts range, curve and denoise. */
+    private volatile boolean streamReset;
     volatile float rangeLo = 15, rangeHi = 40;
 
     // building diagnostics: indoor air, its humidity, outdoor air
@@ -104,7 +109,8 @@ final class Thermal {
     volatile float rateAlarm = 0;
     volatile float rate;
     volatile boolean rateHigh;
-    private final float[] rateT = new float[61], rateV = new float[61];
+    private final long[] rateT = new long[61];   // nanoTime: a float of seconds loses precision after days of uptime
+    private final float[] rateV = new float[61];
     private int rateN, rateHead;
     private long rateLastNs;
     static final int ALARM_COLOR = 0xffd5e51b;
@@ -152,11 +158,22 @@ final class Thermal {
             pending.put(frame);
             hasPending = true;   // an older unprocessed frame is simply replaced
             pending.notify();
-            if (worker == null) {
+            if (worker == null && !workerStopped) {
                 worker = new Thread(this::work, "thermal");
                 worker.setDaemon(true);
                 worker.start();
             }
+        }
+    }
+
+    private boolean workerStopped;   // guarded by pending
+
+    /** Ends the processing thread for good (Engine.shutdown): it would otherwise wait forever and leak its buffers. */
+    void stop() {
+        synchronized (pending) {
+            workerStopped = true;
+            if (worker != null) worker.interrupt();
+            worker = null;
         }
     }
 
@@ -176,17 +193,21 @@ final class Thermal {
         }
     }
 
-    /** Renders a new frame and waits for it; null if no frame arrives in time. */
+    /**
+     * Renders a new frame and waits for it; null if no frame arrives in time (camera unplugged or stalled),
+     * so photos, videos and snapshots fail instead of silently reusing an old picture.
+     */
     Bitmap freshBitmap(long timeoutMs) {
         want();
         Bitmap old = bitmap;
         long end = System.currentTimeMillis() + timeoutMs;
         synchronized (frameLock) {
             while (bitmap == old && System.currentTimeMillis() < end) {
-                try { frameLock.wait(100); } catch (InterruptedException e) { break; }
+                try { frameLock.wait(100); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
             }
         }
-        return bitmap != old ? bitmap : old;
+        Bitmap b = bitmap;
+        return b != old ? b : null;
     }
 
     // outputs
@@ -207,7 +228,7 @@ final class Thermal {
     private final int[] px = new int[W * H];
     private final int[][] luts = {lut(IRON), lut(RAINBOW), lut(new int[]{0x000000, 0xffffff}), lut(new int[]{0xffffff, 0x000000}),
             lut(LAVA), lut(ARCTIC), lut(MEDICAL), redHot()};
-    private float lo = Float.NaN, hi;
+    private float lo = Float.NaN, hi;   // processing thread only; resetStream() asks via streamReset
     private long lastNs;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -240,6 +261,7 @@ final class Thermal {
         warming = flat;
         if (flat) return;
 
+        if (streamReset) { streamReset = false; lo = Float.NaN; eqReady = false; }
         float a = new float[]{0f, 0.3f, 0.5f, 0.7f}[Math.max(0, Math.min(3, denoise))];
         boolean reset = Float.isNaN(lo);
         for (int i = 0; i < t.length; i++) {
@@ -273,10 +295,12 @@ final class Thermal {
         min = mn; max = mx; minI = mnI; maxI = mxI;
         updateRate(mx);
         alarm = (alarmOn && mx >= alarmC) || rateHigh;
-        float[][] rs = new float[regions.size()][];
+        // snapshot: the UI/web threads may add or remove regions meanwhile (size() + iteration could disagree
+        // and leave null entries that analyse() and the UIs would trip over)
+        int[][] regs = regions.toArray(new int[0][]);
+        float[][] rs = new float[regs.length][];
         int ri = 0;
-        for (int[] r : regions) {
-            if (ri >= rs.length) break;
+        for (int[] r : regs) {
             float rmn = Float.MAX_VALUE, rmx = -Float.MAX_VALUE;
             double sum = 0;
             for (int y = r[1]; y < r[1] + r[3]; y++)
@@ -357,10 +381,10 @@ final class Thermal {
             phase = newPhase;
             warming = true;
             published = 0;
-            lo = Float.NaN;
-            eqReady = false;
+            streamReset = true;   // applied by the processing thread at its next frame, never mid-frame
             frameLock.notifyAll();
         }
+        synchronized (pending) { hasPending = false; }   // a queued frame from the old stream must not be shown
         for (Runnable r : listeners) r.run();
     }
 
@@ -389,6 +413,7 @@ final class Thermal {
      */
     private void equalizeMap(float span) {
         java.util.Arrays.fill(hist, 0);
+        float lo = this.lo;
         for (int i = 0; i < t.length; i++) {
             int b = (int) ((t[i] - ff[i] - lo) / span * BINS);
             hist[b < 0 ? 0 : b >= BINS ? BINS - 1 : b]++;
@@ -441,16 +466,18 @@ final class Thermal {
         long now = System.nanoTime();
         if (now - rateLastNs < 1_000_000_000L) return;
         rateLastNs = now;
-        rateT[rateHead] = now / 1e9f;
+        rateT[rateHead] = now;
         rateV[rateHead] = mx;
         rateHead = (rateHead + 1) % rateT.length;
         if (rateN < rateT.length) rateN++;
+        // only the last minute: samples from before a pause (warm-up, unplugged camera) would skew the slope
+        while (rateN > 1 && now - rateT[(rateHead - rateN + rateT.length) % rateT.length] > 61_000_000_000L) rateN--;
         if (rateN < 10) { rate = 0; rateHigh = false; return; }
         double st = 0, sv = 0, stt = 0, stv = 0;
-        float t0 = rateT[(rateHead - rateN + rateT.length) % rateT.length];
+        long t0 = rateT[(rateHead - rateN + rateT.length) % rateT.length];
         for (int k = 0; k < rateN; k++) {
             int i = (rateHead - rateN + k + rateT.length) % rateT.length;
-            double x = rateT[i] - t0, y = rateV[i];
+            double x = (rateT[i] - t0) / 1e9, y = rateV[i];
             st += x; sv += y; stt += x * x; stv += x * y;
         }
         double slope = (rateN * stv - st * sv) / (rateN * stt - st * st);   // C per second
@@ -523,43 +550,68 @@ final class Thermal {
     /** Number in the current unit, without the unit. */
     String num(float c) { return String.format(Locale.US, "%.1f", fahrenheit ? c * 9 / 5 + 32 : c); }
 
-    String json() {
-        return String.format(Locale.US,
-                "{\"warming\":%b,\"min\":%.2f,\"max\":%.2f,\"center\":%.2f,\"spot\":%.2f,"
-                        + "\"minX\":%d,\"minY\":%d,\"maxX\":%d,\"maxY\":%d,\"spotX\":%d,\"spotY\":%d,"
-                        + "\"fps\":%.1f,\"camFps\":%.1f,\"renderScale\":%d,\"renderMs\":%.1f,\"viewLo\":%.3f,\"viewHi\":%.3f,\"viewEq\":%b,\"phase\":\"%s\",\"palette\":\"%s\",\"denoise\":%d,\"quarter\":%d,\"mirror\":%b,\"outW\":%d,\"outH\":%d,\"equalize\":%b,\"flatField\":%b,\"frames\":%d,"
-                        + "\"alarm\":%b,\"settings\":{\"markMax\":%b,\"markMin\":%b,\"markCenter\":%b,\"markSpot\":%b,"
-                        + "\"scaleBar\":%b,\"fahrenheit\":%b,\"alarmOn\":%b,\"alarmC\":%.1f,\"rangeLock\":%b,"
-                        + "\"rangeLo\":%.1f,\"rangeHi\":%.1f},\"regions\":%s,"
-                        + "\"building\":{\"on\":%b,\"airC\":%.1f,\"rh\":%.0f,\"outC\":%.1f,\"dewC\":%.2f,\"moldC\":%.2f,"
-                        + "\"fRsiMin\":%s,\"fRsiReq\":%s,\"valid\":%b,\"dewShare\":%.4f,\"moldShare\":%.4f},\"electrical\":{\"on\":%b,\"vsAmbient\":%b},"
-                        + "\"rate\":%.2f,\"rateAlarm\":%.1f,\"rateHigh\":%b",
-                warming, min, max, center, spot, minI % W, minI / W, maxI % W, maxI / W, spotX, spotY,
-                fps, camFps, SCALE, renderMs, viewLo, viewHi, viewEq, phase, PALETTES[palette], denoise, quarter(), mirror, outW(), outH(), equalize, flatFieldLeft > 0, frames,
-                alarm, markMax, markMin, markCenter, markSpot, scaleBar, fahrenheit, alarmOn, alarmC, rangeLock, rangeLo, rangeHi, regionsJson(),
-                buildingOn, airC, rh, outC, dewC, moldC, num2(fRsiMin), num2(fRsiReq), envelopeValid, dewShare, moldShare, elecOn, elecVsAmbient,
-                rate, rateAlarm, rateHigh);
+    String json() { return json(new StringBuilder(2048)).toString(); }
+
+    /** Status JSON (without the closing brace), built without String.format: it runs for every frame. */
+    StringBuilder json(StringBuilder b) {
+        b.append("{\"warming\":").append(warming);
+        f(b, ",\"min\":", min, 2); f(b, ",\"max\":", max, 2); f(b, ",\"center\":", center, 2); f(b, ",\"spot\":", spot, 2);
+        int mnI = minI, mxI = maxI;
+        b.append(",\"minX\":").append(mnI % W).append(",\"minY\":").append(mnI / W)
+                .append(",\"maxX\":").append(mxI % W).append(",\"maxY\":").append(mxI / W)
+                .append(",\"spotX\":").append(spotX).append(",\"spotY\":").append(spotY);
+        f(b, ",\"fps\":", fps, 1); f(b, ",\"camFps\":", camFps, 1);
+        b.append(",\"renderScale\":").append(SCALE);
+        f(b, ",\"renderMs\":", renderMs, 1); f(b, ",\"viewLo\":", viewLo, 3); f(b, ",\"viewHi\":", viewHi, 3);
+        b.append(",\"viewEq\":").append(viewEq).append(",\"phase\":\"").append(phase)
+                .append("\",\"palette\":\"").append(PALETTES[palette]).append("\",\"denoise\":").append(denoise)
+                .append(",\"quarter\":").append(quarter()).append(",\"mirror\":").append(mirror)
+                .append(",\"outW\":").append(outW()).append(",\"outH\":").append(outH())
+                .append(",\"equalize\":").append(equalize).append(",\"flatField\":").append(flatFieldLeft > 0)
+                .append(",\"frames\":").append(frames)
+                .append(",\"alarm\":").append(alarm).append(",\"settings\":{\"markMax\":").append(markMax)
+                .append(",\"markMin\":").append(markMin).append(",\"markCenter\":").append(markCenter)
+                .append(",\"markSpot\":").append(markSpot).append(",\"scaleBar\":").append(scaleBar)
+                .append(",\"fahrenheit\":").append(fahrenheit).append(",\"alarmOn\":").append(alarmOn);
+        f(b, ",\"alarmC\":", alarmC, 1);
+        b.append(",\"rangeLock\":").append(rangeLock);
+        f(b, ",\"rangeLo\":", rangeLo, 1); f(b, ",\"rangeHi\":", rangeHi, 1);
+        b.append("},\"regions\":");
+        regionsJson(b);
+        b.append(",\"building\":{\"on\":").append(buildingOn);
+        f(b, ",\"airC\":", airC, 1); f(b, ",\"rh\":", rh, 0); f(b, ",\"outC\":", outC, 1);
+        f(b, ",\"dewC\":", dewC, 2); f(b, ",\"moldC\":", moldC, 2);
+        b.append(",\"fRsiMin\":"); Fmt.fixedOrNull(b, fRsiMin, 3);
+        b.append(",\"fRsiReq\":"); Fmt.fixedOrNull(b, fRsiReq, 3);
+        b.append(",\"valid\":").append(envelopeValid);
+        f(b, ",\"dewShare\":", dewShare, 4); f(b, ",\"moldShare\":", moldShare, 4);
+        b.append("},\"electrical\":{\"on\":").append(elecOn).append(",\"vsAmbient\":").append(elecVsAmbient).append('}');
+        f(b, ",\"rate\":", rate, 2); f(b, ",\"rateAlarm\":", rateAlarm, 1);
+        return b.append(",\"rateHigh\":").append(rateHigh);
     }
 
-    private static String num2(float v) { return Float.isNaN(v) ? "null" : String.format(Locale.US, "%.3f", v); }
+    private static void f(StringBuilder b, String key, float v, int d) { Fmt.fixed(b.append(key), v, d); }
 
-    private String regionsJson() {
-        StringBuilder b = new StringBuilder("[");
+    private void regionsJson(StringBuilder b) {
+        b.append('[');
         float[][] rs = regionStats;
         int i = 0;
         for (int[] r : regions) {
             if (i > 0) b.append(',');
             float[] st = i < rs.length ? rs[i] : null;
-            b.append(String.format(Locale.US, "{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d", r[0], r[1], r[2], r[3]));
+            b.append("{\"x\":").append(r[0]).append(",\"y\":").append(r[1]).append(",\"w\":").append(r[2]).append(",\"h\":").append(r[3]);
             if (st != null) {
-                b.append(String.format(Locale.US, ",\"min\":%.2f,\"max\":%.2f,\"avg\":%.2f", st[0], st[1], st[2]));
-                if (!Float.isNaN(st[3])) b.append(String.format(Locale.US, ",\"fRsi\":%.3f", st[3]));
-                if (st[5] >= 0) b.append(String.format(Locale.US, ",\"dT\":%.2f,\"severity\":%d,\"severityText\":\"%s\"", st[4], (int) st[5], Pro.SEVERITY[(int) st[5]]));
+                f(b, ",\"min\":", st[0], 2); f(b, ",\"max\":", st[1], 2); f(b, ",\"avg\":", st[2], 2);
+                if (!Float.isNaN(st[3])) f(b, ",\"fRsi\":", st[3], 3);
+                if (st[5] >= 0) {
+                    f(b, ",\"dT\":", st[4], 2);
+                    b.append(",\"severity\":").append((int) st[5]).append(",\"severityText\":\"").append(Pro.SEVERITY[(int) st[5]]).append('"');
+                }
             }
             b.append('}');
             i++;
         }
-        return b.append(']').toString();
+        b.append(']');
     }
 
     // palettes: color stops, interpolated to 256 entries

@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      # test/run.sh calls `python` for the optional Pillow TIFF read-back; the runner's system Python
+      # is externally managed (PEP 668), so pip install there fails
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Tests (math, TIFF writer, HTTP/WebSocket parser)
+        run: |
+          python -m pip install --quiet pillow
+          bash test/run.sh
+      - name: Android SDK packages
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" >/dev/null
+      - name: Java compile check
+        run: SDK="$ANDROID_HOME" bash build.sh --check
+      - name: Build APK (debug key, not a release)
+        run: SDK="$ANDROID_HOME" bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emberglass-ci-apk
+          path: emberglass.apk
+          retention-days: 7
+          if-no-files-found: error

@@ -29,16 +29,24 @@ final class Debug {
     interface Ui { String run(String action) throws Exception; }
     static volatile Ui ui;
 
-    static void init(Context c) {
+    private static boolean handlerInstalled;
+
+    static synchronized void init(Context c) {
         try { c.getAssets().open("debug.on").close(); on = true; } catch (java.io.IOException e) { on = false; }
         if (!on) return;
         crashFile = new File(c.getFilesDir(), "last_crash.txt");
-        if (crashFile.isFile()) log("previous crash:\n" + read(crashFile));
+        if (crashFile.isFile()) {
+            log("previous crash:\n" + read(crashFile));
+            if (!crashFile.delete()) log("could not delete " + crashFile);   // report each crash once
+        }
+        if (handlerInstalled) return;   // init runs on every engine start: do not chain the handler onto itself
+        handlerInstalled = true;
+        final File crash = crashFile;
         Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
             StringWriter w = new StringWriter();
             e.printStackTrace(new PrintWriter(w));
-            try (FileWriter f = new FileWriter(crashFile)) { f.write(t.getName() + ": " + w); } catch (java.io.IOException ignored) { }
+            try (FileWriter f = new FileWriter(crash)) { f.write(t.getName() + ": " + w); } catch (java.io.IOException ignored) { }
             if (prev != null) prev.uncaughtException(t, e);
         });
         log("debug channel on");
@@ -63,11 +71,12 @@ final class Debug {
     static String state(Engine e) {
         Runtime r = Runtime.getRuntime();
         Thermal th = e.th;
+        Uvc cam = e.cam;   // volatile: read once, it is cleared when the camera goes away
         return "{\"status\":" + e.statusJson()
                 + String.format(Locale.US, ",\"debug\":{\"heapUsedMB\":%.1f,\"heapMaxMB\":%.1f,\"threads\":%d,\"published\":%d,"
-                        + "\"renderScale\":%d,\"camOpen\":%b,\"usb\":\"%s\",\"recording\":%b,\"monitoring\":%b,\"activity\":%b}}",
+                        + "\"renderScale\":%d,\"camOpen\":%b,\"usb\":%s,\"recording\":%b,\"monitoring\":%b,\"activity\":%b}}",
                 (r.totalMemory() - r.freeMemory()) / 1048576f, r.maxMemory() / 1048576f, Thread.activeCount(), th.published,
-                Thermal.SCALE, e.cam != null, e.cam != null ? e.cam.info.replace("\"", "'") : "", e.recorder.running(),
+                Thermal.SCALE, cam != null, Http.json(cam != null ? String.valueOf(cam.info) : ""), e.recorder.running(),
                 e.monitor.active(), activity != null);
     }
 
@@ -92,10 +101,13 @@ final class Debug {
             int[] pos = new int[2];
             sv.getLocationInWindow(pos);
             c.drawBitmap(sb, pos[0] - rootPos[0], pos[1] - rootPos[1], null);
+            sb.recycle();
         }
         c.drawBitmap(win, 0, 0, null);
+        win.recycle();
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         out.compress(Bitmap.CompressFormat.PNG, 100, o);
+        out.recycle();
         return o.toByteArray();
     }
 
@@ -106,8 +118,11 @@ final class Debug {
         final int[] result = {-1};
         final Object lock = new Object();
         copier.request(b, r -> { synchronized (lock) { result[0] = r; lock.notifyAll(); } });
-        synchronized (lock) { if (result[0] == -1) lock.wait(3000); }
-        if (result[0] != PixelCopy.SUCCESS) throw new IllegalStateException("PixelCopy failed: " + result[0]);
+        long end = System.currentTimeMillis() + 3000;
+        synchronized (lock) {   // loop: wait() may wake up spuriously
+            for (long left; result[0] == -1 && (left = end - System.currentTimeMillis()) > 0; ) lock.wait(left);
+        }
+        if (result[0] != PixelCopy.SUCCESS) throw new IllegalStateException("PixelCopy failed: " + result[0]);   // no recycle: a late copy may still land in b
         return b;
     }
 

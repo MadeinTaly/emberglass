@@ -18,7 +18,7 @@
   --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 1.728rem; --text-3xl: 2.074rem;
   --text-figure: 2.5rem;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --dur-micro: 120ms; --dur-short: 220ms;
+  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 600ms;
   --color-error: oklch(72% 0.15 27);
   --container: 1180px; --gutter: 32px; --gap-columns: 24px;
   --color-paper: oklch(14% 0.04 312); --color-paper-2: oklch(18.5% 0.042 312); --color-paper-3: oklch(23% 0.045 312);
@@ -56,6 +56,8 @@ button, input { font: inherit; color: inherit; }
 img { display: block; max-width: 100%; }
 p { margin: 0; }
 h1, h2 { margin: 0; overflow-wrap: break-word; min-width: 0; text-wrap: balance; }
+/* author display rules (.tabpanel grid, .press inline-flex) must not undo the hidden attribute */
+[hidden] { display: none !important; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* top bar */
@@ -135,7 +137,7 @@ h1, h2 { margin: 0; overflow-wrap: break-word; min-width: 0; text-wrap: balance;
 .menu button { width: 100%; display: flex; justify-content: space-between; align-items: center; min-height: 44px; padding: var(--space-xs) var(--space-md);
   background: transparent; border: 0; border-bottom: var(--rule-hair) solid var(--color-rule); text-align: left; font-weight: 700; cursor: pointer;
   transition: background-color var(--dur-micro) steps(1, jump-start); }
-.menu button:hover, .menu button[aria-current="true"] { background: var(--color-accent); color: var(--color-accent-ink); }
+.menu button:hover, .menu button[aria-pressed="true"] { background: var(--color-accent); color: var(--color-accent-ink); }
 .swatch { display: flex; width: 72px; height: 12px; border: var(--rule-hair) solid var(--color-rule); }
 .swatch i { flex: 1; }
 .sw-iron i:nth-child(1) { background: var(--iron-1); } .sw-iron i:nth-child(2) { background: var(--iron-2); }
@@ -183,7 +185,8 @@ h1, h2 { margin: 0; overflow-wrap: break-word; min-width: 0; text-wrap: balance;
 .sw-redhot i:nth-child(4) { background: var(--redhot-4); }
 
 /* measure + monitor */
-.screen.drawing img { cursor: cell; }
+.screen.drawing img, .screen.drawing #gl { cursor: cell; }
+.screen.drawing img { touch-action: none; }
 .regions { width: 100%; border-collapse: collapse; margin-top: var(--space-sm); font-variant-numeric: tabular-nums; }
 .regions th, .regions td { text-align: left; padding: var(--space-2xs) var(--space-xs); border-bottom: var(--rule-hair) solid var(--color-rule); font-size: var(--text-sm); }
 .regions th { color: var(--color-muted); font-weight: 700; }
@@ -279,6 +282,11 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 }
 .band { position: absolute; z-index: 3; border: var(--rule-bar) dashed var(--color-accent-2); pointer-events: none; }
 .clear-areas { position: absolute; left: var(--space-sm); bottom: var(--space-sm); z-index: 3; min-height: 40px; }
+.fs-btn { position: absolute; right: var(--space-sm); top: var(--space-sm); z-index: 3; min-height: 40px; }
+.fs-btn, .clear-areas { font-size: var(--text-sm); padding-inline: var(--space-sm); box-shadow: 3px 3px 0 var(--color-accent-2); }
+.screenbox:fullscreen { background: var(--color-screen); padding: var(--space-sm); }
+.screenbox:fullscreen .screen { border: 0; }
+.links { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-lg); }
 #toast { min-height: 1.5em; font-size: var(--text-sm); color: var(--color-error); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; } }
@@ -288,7 +296,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 <header class="bar">
   <div class="container">
     <span class="wordmark">Emberglass</span>
-    <p class="live" id="live" data-state="loading" role="status">Connecting</p>
+    <p class="live" id="live" data-state="loading"><span id="liveText" role="status">Connecting</span><span id="fps" aria-hidden="true"></span></p>
   </div>
 </header>
 
@@ -296,7 +304,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
   <section aria-label="Live thermal view">
     <div class="screenbox">
     <div class="screen" id="screen" data-state="loading">
-      <canvas id="gl" aria-label="Live thermal image. Tap to measure a spot, hover to read any pixel." hidden></canvas>
+      <canvas id="gl" role="img" aria-label="Live thermal image. Tap to measure a spot, hover to read any pixel." hidden></canvas>
       <canvas id="ov" aria-hidden="true" hidden></canvas>
       <img id="view" src="stream" alt="Live thermal image. Tap to measure a spot.">
       <p class="probe" id="probe" hidden></p>
@@ -305,6 +313,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
       <p class="snack" id="snack" role="status" hidden></p>
       <div class="band" id="band" hidden></div>
       <button class="press press--ghost clear-areas" id="clearAreas" data-cmd="region&v=clear" hidden>Clear areas</button>
+      <button class="press press--ghost fs-btn" id="fsBtn" aria-pressed="false" aria-keyshortcuts="F" hidden>Full screen</button>
       <div class="notice" id="notice">
         <h2 id="noticeHead">Warming up</h2>
         <p id="noticeText">The sensor calibrates itself for a few seconds.</p>
@@ -318,7 +327,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
       <div><span class="label">Spot</span><p class="figure"><span id="spot">--</span><small>°C</small></p></div>
     </div>
     <div class="capture">
-      <button class="press press--ghost" id="photoBtn">Photo</button>
+      <button class="press press--ghost" id="photoBtn" aria-keyshortcuts="P">Photo</button>
       <button class="press" id="recBtn">Record</button>
       <button class="press press--ghost" data-cmd="rotate">Rotate 90°</button>
     </div>
@@ -334,7 +343,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
       <button role="tab" id="tab-monitor" aria-controls="p-monitor" aria-selected="false">Monitor</button>
       <button role="tab" id="tab-display" aria-controls="p-display" aria-selected="false">Display</button>
     </div>
-    <div class="tabpanel" role="tabpanel" id="p-measure" aria-labelledby="tab-measure">
+    <div class="tabpanel" role="tabpanel" id="p-measure" aria-labelledby="tab-measure" tabindex="0">
     <div class="group">
       <h2>Range</h2>
       <div class="players">
@@ -368,7 +377,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
     <div class="group">
       <h2>Measure areas</h2>
       <div class="actions">
-        <button class="press press--ghost" id="drawAreas" aria-pressed="false">Draw areas</button>
+        <button class="press press--ghost" id="drawAreas" aria-pressed="false" aria-keyshortcuts="D">Draw areas</button>
         <button class="press press--ghost" data-cmd="region&v=clear">Clear areas</button>
       </div>
       <p class="hint">Draw areas, then drag on the image for a box or click for a point. Up to six.</p>
@@ -378,14 +387,14 @@ body { display: flex; flex-direction: column; overflow: hidden; }
       </table>
     </div>
     </div>
-    <div class="tabpanel" role="tabpanel" id="p-pro" aria-labelledby="tab-pro" hidden>
+    <div class="tabpanel" role="tabpanel" id="p-pro" aria-labelledby="tab-pro" tabindex="0" hidden>
     <div class="group">
       <h2>Building diagnostics</h2>
       <label class="toggle"><input type="checkbox" data-set="buildingOn"> Condensation and mold risk, fRsi</label>
       <div class="inputs">
-        <label>Indoor air, <span class="unit">°C</span> <input id="airC" type="number" step="0.1"></label>
-        <label>Indoor RH, % <input id="rh" type="number" min="1" max="100" step="1"></label>
-        <label>Outdoor air, <span class="unit">°C</span> <input id="outC" type="number" step="0.1"></label>
+        <label>Indoor air, <span class="unit">°C</span> <input id="airC" type="number" step="0.1" inputmode="decimal"></label>
+        <label>Indoor RH, % <input id="rh" type="number" min="1" max="100" step="1" inputmode="numeric"></label>
+        <label>Outdoor air, <span class="unit">°C</span> <input id="outC" type="number" step="0.1" inputmode="decimal"></label>
         <button class="press press--ghost" id="buildingSet">Set</button>
       </div>
       <div class="results" id="buildingResults" hidden>
@@ -404,7 +413,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
         <label>Compare with
           <select id="elecRef"><option value="area1">area 1, similar part</option><option value="ambient">ambient air</option></select>
         </label>
-        <label>Rate alarm, <span class="unit">°C</span>/min <input id="rateAlarm" type="number" min="0" max="100" step="0.5"></label>
+        <label>Rate alarm, <span class="unit">°C</span>/min <input id="rateAlarm" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
         <button class="press press--ghost" id="rateSet">Set</button>
       </div>
       <p class="hint">Severity after NETA MTS Table 100.18. Ambient air is the indoor air temperature above. <span id="rateNow"></span></p>
@@ -430,7 +439,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
     </div>
 
     </div>
-    <div class="tabpanel" role="tabpanel" id="p-monitor" aria-labelledby="tab-monitor" hidden>
+    <div class="tabpanel" role="tabpanel" id="p-monitor" aria-labelledby="tab-monitor" tabindex="0" hidden>
     <div class="monitor">
       <h2>Monitoring</h2>
       <div class="row">
@@ -448,7 +457,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
       <p><a class="link" id="csv" href="log.csv" download>Download the log (CSV)</a></p>
     </div>
     </div>
-    <div class="tabpanel" role="tabpanel" id="p-display" aria-labelledby="tab-display" hidden>
+    <div class="tabpanel" role="tabpanel" id="p-display" aria-labelledby="tab-display" tabindex="0" hidden>
     <div class="group">
       <h2>Display</h2>
       <div class="toggles">
@@ -463,7 +472,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
       </div>
       <div class="field">
         <label class="visually-hidden" for="alarmC">Alarm threshold</label>
-        <input class="small" id="alarmC" type="number" min="-40" max="600" step="1" inputmode="decimal">
+        <input class="small" id="alarmC" type="number" min="-40" max="600" step="0.1" inputmode="decimal">
         <button class="press press--ghost" id="alarmSet">Set threshold, <span class="unit">°C</span></button>
       </div>
     </div>
@@ -476,7 +485,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
       </div>
     </div>
     </div>
-    <p><a class="link" href="raw" download="frame.raw">Download raw frame</a></p>
+    <p class="links"><a class="link" id="snapLink" href="snapshot.jpg" download="emberglass.jpg">Download snapshot (JPEG)</a> <a class="link" id="rawLink" href="raw" download="frame.raw">Download raw frame</a></p>
     <p id="toast" role="alert"></p>
   </aside>
 </main>
@@ -484,71 +493,122 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 <script>
 const $ = id => document.getElementById(id);
 let state = { denoise: 1 };
+let unitF = false, offline = false, wasRecording = false, regionCount = 0;
 // a PIN set on the phone travels as ?pin= on every request
 const PIN = new URLSearchParams(location.search).get('pin');
 const url = u => PIN ? u + (u.includes('?') ? '&' : '?') + 'pin=' + encodeURIComponent(PIN) : u;
 if (PIN) $('view').src = url('stream');
-document.querySelector('a[href="raw"]').href = url('raw');
+$('rawLink').href = url('raw');
+$('snapLink').href = url('snapshot.jpg');
+$('csv').href = url('log.csv');
+
+// --- helpers --------------------------------------------------------------------------
+const num = v => typeof v === 'number' && isFinite(v);
+// only touch the DOM when the text changes: live regions would otherwise re-announce on every poll
+const setText = (n, t) => { t = String(t); if (n.textContent !== t) n.textContent = t; };
+const setAttr = (n, k, v) => { v = String(v); if (n.getAttribute(k) !== v) n.setAttribute(k, v); };
+// one decimal; never "-0.0"; '--' for missing or NaN readings
+const fix1 = x => { const t = x.toFixed(1); return t === '-0.0' ? '0.0' : t; };
+const f = v => num(v) ? fix1(unitF ? v * 9 / 5 + 32 : v) : '--';
+const fd = d => num(d) ? fix1(unitF ? d * 9 / 5 : d) : '--';   // a temperature difference
+const unit = () => unitF ? ' °F' : ' °C';
+// a number input the user is not editing shows the phone's value
+const setInput = (id, v) => { const n = $(id); if (document.activeElement !== n) n.value = v === null || v === undefined || v === '--' ? '' : v; };
+// Java's String.format writes NaN and Infinity, which JSON does not allow: read them as null
+const parseJSON = t => {
+  try { return JSON.parse(t); } catch (e) { return JSON.parse(t.replace(/([:,[])\s*-?(?:NaN|Infinity)(?=\s*[,\]}])/g, '$1null')); }
+};
+async function getJSON(u, ms) {
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), ms || 5000);
+  try {
+    const r = await fetch(url(u), { signal: ac.signal, cache: 'no-store' });
+    const text = await r.text();
+    let body = null;
+    try { body = parseJSON(text); } catch (e) { /* not JSON: the PIN page or a proxy error */ }
+    if (body === null || typeof body !== 'object') {
+      const err = new Error(r.status === 401 ? 'The PIN is missing or wrong: open the page again with the PIN.' : 'HTTP ' + r.status);
+      err.status = r.status;
+      throw err;
+    }
+    return body;   // 403 and 500 replies also carry {"ok":false,"error":..}
+  } finally { clearTimeout(timer); }
+}
 
 async function cmd(q, btn) {
   if (btn) btn.setAttribute('aria-busy', 'true');
   try {
-    const r = await (await fetch(url('cmd?name=' + q))).json();
-    $('toast').textContent = r.ok ? '' : r.error;
+    const r = await getJSON('cmd?name=' + q, 8000);
+    setText($('toast'), r.ok ? '' : (r.error || 'The phone did not accept the command.'));
+    return r;
   } catch (e) {
-    $('toast').textContent = 'Command not sent: the phone is not reachable.';
+    setText($('toast'), e.status === 401 ? e.message
+      : e.name === 'AbortError' ? 'Command not confirmed: the phone did not answer in time.'
+      : 'Command not sent: the phone is not reachable.');
   } finally {
     if (btn) btn.removeAttribute('aria-busy');
   }
 }
+const enc = v => encodeURIComponent(v);
 
 document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => cmd(b.dataset.cmd, b));
 document.querySelectorAll('[data-palette]').forEach(b => b.onclick = () => cmd('palette&v=' + b.dataset.palette, b));
-$('denoiseDown').onclick = e => cmd('denoise&v=' + Math.max(0, state.denoise - 1), e.currentTarget);
-$('denoiseUp').onclick = e => cmd('denoise&v=' + Math.min(3, state.denoise + 1), e.currentTarget);
+$('denoiseDown').onclick = e => cmd('denoise&v=' + Math.max(0, (state.denoise | 0) - 1), e.currentTarget);
+$('denoiseUp').onclick = e => cmd('denoise&v=' + Math.min(3, (state.denoise | 0) + 1), e.currentTarget);
 document.querySelectorAll('[data-set]').forEach(c => c.onchange = () => cmd('set&v=' + c.dataset.set + ':' + (c.checked ? 1 : 0), c));
 // temperatures go to the phone in Celsius; the inputs show the chosen unit
 const toC = v => unitF ? (v - 32) * 5 / 9 : v;
-$('alarmSet').onclick = e => { if ($('alarmC').checkValidity() && $('alarmC').value) cmd('set&v=alarmC:' + toC(+$('alarmC').value).toFixed(2), e.currentTarget); };
-let drawing = false, down = null;
+const valid = id => $(id).checkValidity() && $(id).value !== '' && isFinite(+$(id).value);
+$('alarmSet').onclick = e => { if (valid('alarmC')) cmd('set&v=alarmC:' + toC(+$('alarmC').value).toFixed(2), e.currentTarget); else $('alarmC').reportValidity(); };
+let drawing = false, down = null, downXY = null;
 $('drawAreas').onclick = e => { drawing = !drawing; e.currentTarget.setAttribute('aria-pressed', drawing); $('screen').classList.toggle('drawing', drawing); };
 $('monitorBtn').onclick = e => cmd('monitor&v=' + (state.monitor && state.monitor.active ? 'stop' : 'start'), e.currentTarget);
 $('monitorSave').onclick = e => {
-  if ($('logInterval').value) cmd('set&v=logInterval:' + $('logInterval').value, e.currentTarget);
-  if ($('snapshotMin').value !== '') cmd('set&v=snapshotMin:' + $('snapshotMin').value, e.currentTarget);
+  for (const k of ['logInterval', 'snapshotMin']) if ($(k).value !== '' && !$(k).checkValidity()) return $(k).reportValidity();
+  if ($('logInterval').value !== '') cmd('set&v=logInterval:' + Math.round(+$('logInterval').value), e.currentTarget);
+  if ($('snapshotMin').value !== '') cmd('set&v=snapshotMin:' + Math.round(+$('snapshotMin').value), e.currentTarget);
 };
-$('csv').href = url('log.csv');
-$('material').onchange = e => { if (e.target.value) { $('ems').value = e.target.value.split(' ').pop(); cmd('emissivity&v=' + $('ems').value, e.target); } };
+$('material').onchange = e => { if (e.target.value) { $('ems').value = e.target.value.split(' ').pop(); cmd('emissivity&v=' + enc($('ems').value), e.target); } };
 $('buildingSet').onclick = e => {
+  for (const k of ['airC', 'rh', 'outC']) if ($(k).value !== '' && !valid(k)) return $(k).reportValidity();
   if ($('airC').value) cmd('set&v=airC:' + toC(+$('airC').value).toFixed(2), e.currentTarget);
-  if ($('rh').value) cmd('set&v=rh:' + $('rh').value, e.currentTarget);
+  if ($('rh').value) cmd('set&v=rh:' + +$('rh').value, e.currentTarget);
   if ($('outC').value) cmd('set&v=outC:' + toC(+$('outC').value).toFixed(2), e.currentTarget);
 };
-$('elecRef').onchange = e => cmd('set&v=elecRef:' + e.target.value, e.target);
+$('elecRef').onchange = e => cmd('set&v=elecRef:' + enc(e.target.value), e.target);
 // a rate is a difference: C/min -> F/min is x 9/5 with no offset
-$('rateSet').onclick = e => { if ($('rateAlarm').value !== '') cmd('set&v=rateAlarm:' + (unitF ? +$('rateAlarm').value * 5 / 9 : +$('rateAlarm').value).toFixed(2), e.currentTarget); };
-$('emsSet').onclick = e => { if ($('ems').checkValidity()) cmd('emissivity&v=' + $('ems').value, e.currentTarget); };
+$('rateSet').onclick = e => {
+  if (!valid('rateAlarm')) return $('rateAlarm').reportValidity();
+  cmd('set&v=rateAlarm:' + (unitF ? +$('rateAlarm').value * 5 / 9 : +$('rateAlarm').value).toFixed(2), e.currentTarget);
+};
+$('emsSet').onclick = e => { if (valid('ems')) cmd('emissivity&v=' + enc(+$('ems').value), e.currentTarget); else $('ems').reportValidity(); };
+// Enter in a field presses its Set button
+for (const [i, b] of Object.entries({ ems: 'emsSet', alarmC: 'alarmSet', airC: 'buildingSet', rh: 'buildingSet', outC: 'buildingSet',
+  rateAlarm: 'rateSet', logInterval: 'monitorSave', snapshotMin: 'monitorSave' }))
+  $(i).addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $(b).click(); } });
+
+// --- taps and boxes on the image --------------------------------------------------------
 let imgW = 256, imgH = 192;   // the displayed image, rotated like on the phone
 const px = e => {
   const r = $('screen').getBoundingClientRect();
   return [Math.max(0, Math.min(imgW - 1, Math.floor((e.clientX - r.left) / r.width * imgW))), Math.max(0, Math.min(imgH - 1, Math.floor((e.clientY - r.top) / r.height * imgH)))];
 };
 $('view').ondragstart = () => false;
-let downXY = null;
-const tapDown = e => { down = px(e); downXY = [e.clientX, e.clientY]; };
+const tapDown = e => {
+  if (e.button !== 0) return;   // left button, a touch or a pen
+  down = px(e); downXY = [e.clientX, e.clientY];
+  try { e.currentTarget.setPointerCapture(e.pointerId); } catch (x) { /* the pointer is already gone */ }   // the release counts outside the image too
+};
 // the box being drawn follows the pointer
 const bandMove = e => {
   if (!drawing || !downXY || !(e.buttons & 1)) return;
   const r = $('screen').getBoundingClientRect(), b = $('band');
-  const x0 = Math.min(downXY[0], e.clientX) - r.left, y0 = Math.min(downXY[1], e.clientY) - r.top;
-  b.style.left = x0 + 'px'; b.style.top = y0 + 'px';
-  b.style.width = Math.abs(e.clientX - downXY[0]) + 'px'; b.style.height = Math.abs(e.clientY - downXY[1]) + 'px';
+  const cx = Math.max(r.left, Math.min(r.right, e.clientX)), cy = Math.max(r.top, Math.min(r.bottom, e.clientY));
+  b.style.left = Math.min(downXY[0], cx) - r.left + 'px'; b.style.top = Math.min(downXY[1], cy) - r.top + 'px';
+  b.style.width = Math.abs(cx - downXY[0]) + 'px'; b.style.height = Math.abs(cy - downXY[1]) + 'px';
   b.hidden = false;
 };
-$('gl').addEventListener('pointermove', bandMove);
-$('view').addEventListener('pointermove', bandMove);
-$('gl').onpointerdown = $('view').onpointerdown = tapDown;
-$('gl').onpointerup = $('view').onpointerup = e => {
+const tapCancel = () => { $('band').hidden = true; down = downXY = null; };
+const tapUp = e => {
   $('band').hidden = true; downXY = null;
   if (!down) return;
   const a = down, b = px(e);
@@ -557,122 +617,166 @@ $('gl').onpointerup = $('view').onpointerup = e => {
   if (Math.abs(a[0] - b[0]) < 3 && Math.abs(a[1] - b[1]) < 3) return cmd('region&v=' + b[0] + ',' + b[1] + ',1,1');
   cmd('region&v=' + Math.min(a[0], b[0]) + ',' + Math.min(a[1], b[1]) + ',' + (Math.abs(a[0] - b[0]) + 1) + ',' + (Math.abs(a[1] - b[1]) + 1));
 };
-// the MJPEG connection drops when the phone sleeps: reconnect
+for (const n of [$('gl'), $('view')]) {
+  n.addEventListener('pointerdown', tapDown);
+  n.addEventListener('pointermove', bandMove);
+  n.addEventListener('pointerup', tapUp);
+  n.addEventListener('pointercancel', tapCancel);
+}
+
 // The MJPEG connection dies when the phone sleeps, and browsers often keep the last frame without an
 // error: reconnect on error, when the phone becomes reachable again, and when this tab is shown again.
-let offline = false;
-const reconnect = () => { if (GL) GL.reconnect(); else $('view').src = url('stream?t=' + Date.now()); };
-$('view').onerror = () => setTimeout(reconnect, 2000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) reconnect(); });
+let glOn = false, mjpegTimer = 0;
+const reconnect = () => {
+  if (glOn) return GL.reconnect();
+  clearTimeout(mjpegTimer); mjpegTimer = 0;
+  if (!document.hidden) $('view').src = url('stream?t=' + Date.now());
+};
+$('view').onerror = () => { if (!glOn && !mjpegTimer) mjpegTimer = setTimeout(reconnect, 2000); };
+document.addEventListener('visibilitychange', () => {
+  if (glOn) { if (document.hidden) GL.pause(); else GL.reconnect(); }
+  else if (document.hidden) { clearTimeout(mjpegTimer); mjpegTimer = 0; $('view').removeAttribute('src'); }   // the phone stops encoding for a hidden tab
+  else reconnect();
+});
 
 function show(screenState, head, text, liveText) {
   $('screen').dataset.state = screenState;
   $('live').dataset.state = screenState === 'live' ? 'live' : screenState === 'error' ? 'error' : 'loading';
-  $('live').textContent = liveText;
-  if (head) { $('noticeHead').textContent = head; $('noticeText').textContent = text; }
-  if (screenState !== 'live') ['max', 'min', 'center', 'spot'].forEach(id => $(id).textContent = '--');
+  setText($('liveText'), liveText);
+  if (screenState !== 'live') setText($('fps'), '');
+  if (head) { setText($('noticeHead'), head); setText($('noticeText'), text); }
+  if (screenState !== 'live') ['max', 'min', 'center', 'spot'].forEach(id => setText($(id), '--'));
 }
 
-let unitF = false;
-const f = v => (unitF ? v * 9 / 5 + 32 : v).toFixed(1);
-const fd = d => (unitF ? d * 9 / 5 : d).toFixed(1);   // a temperature difference
+// --- status poll ------------------------------------------------------------------------
 async function poll() {
+  let s = null;
   try {
-    const s = await (await fetch(url('temps'))).json();
-    state = s;
-    if (offline) { offline = false; reconnect(); }   // back from sleep or a lost network
-    unitF = s.settings.fahrenheit;
-    document.querySelectorAll('.score small').forEach(u => u.textContent = unitF ? '°F' : '°C');
-    const flag = k => k === 'buildingOn' ? s.building.on : k === 'elecOn' ? s.electrical.on : k in s ? s[k] : s.settings[k];
-    $('screen').style.setProperty('--ar', s.outW / s.outH);   // portrait or landscape image, as the phone shows it
-    imgW = s.outW; imgH = s.outH;
-    document.querySelectorAll('[data-set]').forEach(c => { if (document.activeElement !== c) c.checked = flag(c.dataset.set); });
-    document.querySelectorAll('.unit').forEach(u => u.textContent = unitF ? '°F' : '°C');
-    if (document.activeElement !== $('alarmC')) $('alarmC').value = f(s.settings.alarmC);
-    const tb = $('regions').querySelector('tbody');
-    $('regions').hidden = !s.settings || !s.regions.length;
-    $('clearAreas').hidden = !s.regions.length;
-    const B = s.building, E = s.electrical;
-    document.querySelectorAll('.col-b').forEach(c => c.hidden = !B.on);
-    document.querySelectorAll('.col-e').forEach(c => c.hidden = !E.on);
-    tb.replaceChildren(...s.regions.map((r, i) => {
-      const tr = document.createElement('tr');
-      [i + 1, r.min, r.max, r.avg].forEach((v, k) => { const td = document.createElement('td'); td.textContent = k === 0 ? v : (v === undefined ? '--' : f(v)); tr.append(td); });
-      const tb2 = document.createElement('td');
-      tb2.hidden = !B.on;
-      tb2.textContent = r.fRsi === undefined ? '--' : r.fRsi.toFixed(2) + (B.fRsiReq !== null && r.fRsi < B.fRsiReq ? ' risk' : '');
-      const te = document.createElement('td');
-      te.hidden = !E.on;
-      if (r.severity !== undefined) { te.textContent = fd(r.dT) + ', ' + r.severityText; te.className = 'sev-' + r.severity; }
-      else te.textContent = E.on && !E.vsAmbient && i === 0 ? 'reference' : '--';
-      tr.append(tb2, te);
-      return tr;
-    }));
-    for (const k of ['airC', 'outC']) if (document.activeElement !== $(k)) $(k).value = f(B[k]);
-    if (document.activeElement !== $('rh')) $('rh').value = B.rh;
-    if (document.activeElement !== $('elecRef')) $('elecRef').value = E.vsAmbient ? 'ambient' : 'area1';
-    if (document.activeElement !== $('rateAlarm')) $('rateAlarm').value = fd(s.rateAlarm);
-    $('rateNow').textContent = s.rateAlarm > 0 ? 'Max now rising ' + fd(s.rate) + (unitF ? ' °F' : ' °C') + ' per minute.' : '';
-    const live = !s.warming && s.frames > 0;
-    $('buildingResults').hidden = !(B.on && live);
-    $('verdict').hidden = !(B.on && live);
-    if (B.on && live) {
-      $('dew').textContent = f(B.dewC) + (unitF ? ' °F' : ' °C');
-      $('mold').textContent = f(B.moldC) + (unitF ? ' °F' : ' °C');
-      $('fRsiMin').textContent = B.fRsiMin === null ? '--' : B.fRsiMin.toFixed(2);
-      $('fRsiReq').textContent = B.fRsiReq === null ? '--' : B.fRsiReq.toFixed(2);
-      const risk = B.fRsiMin !== null && B.fRsiMin < B.fRsiReq;
-      $('verdict').dataset.level = risk ? 'risk' : 'ok';
-      $('verdict').textContent = (risk ? 'Mold risk: the coldest point is below the required fRsi.' : 'No mold risk at the coldest point.')
-        + (B.valid ? '' : ' Inside-outside difference under 10 °C: not reliable.');
-    }
-    const rec = s.recording || {};
-    $('recBtn').textContent = rec.on ? 'Stop ' + Math.floor(rec.seconds / 60) + ':' + String(rec.seconds % 60).padStart(2, '0') : 'Record';
-    $('recBtn').setAttribute('aria-pressed', !!rec.on);
-    $('recDot').hidden = !rec.on;
-    if (rec.on && !wasRecording) snack('Recording, ' + rec.codec);
-    if (!rec.on && wasRecording) snack('Video saved on the phone');
-    wasRecording = !!rec.on;
-    const m = s.monitor;
-    $('monitorBtn').textContent = m.active ? 'Stop monitoring' : 'Start monitoring';
-    if (document.activeElement !== $('logInterval')) $('logInterval').value = m.intervalSec;
-    if (document.activeElement !== $('snapshotMin')) $('snapshotMin').value = m.snapshotMin;
-    $('monitorInfo').textContent = m.active
-      ? 'Recording since ' + new Date(m.startMs).toLocaleString() + ': ' + m.rows + ' samples in ' + m.file + '.'
-      : (m.rows ? 'Last session: ' + m.rows + ' samples in ' + m.file + '.' : 'Logs max, min, center, spot and every area to a CSV on the phone, also with the screen off.');
-    regionCount = s.regions.length;
-    $('screen').dataset.alarm = s.alarm;
-    $('alarm').textContent = !s.alarm ? '' : s.rateHigh ? 'Alarm: the max is rising ' + fd(s.rate) + (unitF ? ' °F' : ' °C') + ' per minute.'
-      : 'Alarm: something is above ' + f(s.settings.alarmC) + (unitF ? ' °F' : ' °C') + '.';
-    if (s.phase === 'disconnected') show('empty', 'Camera disconnected', 'Plug the thermal camera into the phone.', 'No camera');
-    else if (s.phase === 'connecting') show('loading', 'Connecting', 'Opening the USB camera.', 'Connecting');
-    else if (s.warming || s.frames === 0) show('loading', 'Warming up', 'The sensor calibrates itself for a few seconds.', 'Warming up');
-    else {
-      show('live', null, null, 'Live, ' + s.fps.toFixed(0) + ' fps');
-      $('max').textContent = f(s.max); $('min').textContent = f(s.min);
-      $('center').textContent = f(s.center); $('spot').textContent = f(s.spot);
-    }
-    const parts = [s.status];
-    if (s.emissivity) parts.push('emissivity ' + s.emissivity);
-    if (s.sensorVtemp >= 0) parts.push('sensor ' + s.sensorVtemp);
-    if (s.serial) parts.push('SN ' + s.serial);
-    $('status').textContent = parts.join(', ');
-    $('gainHigh').setAttribute('aria-pressed', s.gain === 'high');
-    $('gainLow').setAttribute('aria-pressed', s.gain === 'low');
-    document.querySelectorAll('[data-palette]').forEach(b => b.setAttribute('aria-current', b.dataset.palette === s.palette));
-    $('denoise').textContent = s.denoise;
-    $('denoiseDown').disabled = s.denoise <= 0;
-    $('denoiseUp').disabled = s.denoise >= 3;
+    s = await getJSON('temps', 5000);
   } catch (e) {
     offline = true;
-    show('error', 'Signal lost', 'The phone is not reachable. Check it is on the same Wi-Fi and the app is open.', 'Offline');
+    if (e.status === 401) show('error', 'PIN needed', e.message, 'PIN needed');
+    else show('error', 'Signal lost', 'The phone is not reachable. Check it is on the same Wi-Fi and the app is open.', 'Offline');
   }
-  setTimeout(poll, 400);
+  if (s) {
+    try { render(s); } catch (e) { console.error('status', e); }
+  }
+  setTimeout(poll, document.hidden ? 2000 : 400);
 }
-poll();
+
+function render(s) {
+  state = s;
+  if (offline) { offline = false; reconnect(); }   // back from sleep or a lost network
+  const set = s.settings || {}, B = s.building || {}, E = s.electrical || {}, regions = Array.isArray(s.regions) ? s.regions : [];
+  unitF = !!set.fahrenheit;
+  document.querySelectorAll('.score small, .unit').forEach(u => setText(u, unitF ? '°F' : '°C'));
+  const flag = k => k === 'buildingOn' ? B.on : k === 'elecOn' ? E.on : k in s ? s[k] : set[k];
+  if (s.outW > 0 && s.outH > 0) {
+    $('screen').style.setProperty('--ar', s.outW / s.outH);   // portrait or landscape image, as the phone shows it
+    imgW = s.outW; imgH = s.outH;
+  }
+  document.querySelectorAll('[data-set]').forEach(c => { if (document.activeElement !== c && !c.hasAttribute('aria-busy')) c.checked = !!flag(c.dataset.set); });
+  // the limits follow the unit: -40 is the same in both, 600 °C is 1112 °F, 100 °C/min is 180 °F/min
+  $('alarmC').max = unitF ? 1112 : 600;
+  $('rateAlarm').max = unitF ? 180 : 100;
+  setInput('alarmC', f(set.alarmC));
+  const tb = $('regions').querySelector('tbody');
+  $('regions').hidden = !regions.length;
+  $('clearAreas').hidden = !regions.length;
+  document.querySelectorAll('.col-b').forEach(c => c.hidden = !B.on);
+  document.querySelectorAll('.col-e').forEach(c => c.hidden = !E.on);
+  const rows = regions.map((r, i) => {
+    const cells = [String(i + 1), f(r.min), f(r.max), f(r.avg)];
+    cells.push(num(r.fRsi) ? r.fRsi.toFixed(2) + (num(B.fRsiReq) && r.fRsi < B.fRsiReq ? ' risk' : '') : '--');
+    cells.push(r.severity !== undefined && r.severity !== null ? fd(r.dT) + ', ' + (r.severityText || '') : E.on && !E.vsAmbient && i === 0 ? 'reference' : '--');
+    return { cells, sev: r.severity !== undefined && r.severity !== null ? 'sev-' + r.severity : '' };
+  });
+  // rebuild the table only when something changed, so a screen reader keeps its place
+  const key = JSON.stringify([rows, B.on, E.on]);
+  if (tb.dataset.key !== key) {
+    tb.dataset.key = key;
+    tb.replaceChildren(...rows.map(({ cells, sev }) => {
+      const tr = document.createElement('tr');
+      cells.forEach((t, k) => {
+        const td = document.createElement('td');
+        td.textContent = t;
+        if (k === 4) td.hidden = !B.on;
+        if (k === 5) { td.hidden = !E.on; td.className = sev; }
+        tr.append(td);
+      });
+      return tr;
+    }));
+  }
+  setInput('airC', f(B.airC)); setInput('outC', f(B.outC));
+  setInput('rh', num(B.rh) ? B.rh : '');
+  if (document.activeElement !== $('elecRef')) $('elecRef').value = E.vsAmbient ? 'ambient' : 'area1';
+  setInput('rateAlarm', fd(s.rateAlarm));
+  const corr = s.corrections || {};
+  if (num(corr.emissivity)) setInput('ems', corr.emissivity.toFixed(2));
+  setText($('rateNow'), s.rateAlarm > 0 && num(s.rate) ? 'Max now rising ' + fd(s.rate) + unit() + ' per minute.' : '');
+  const live = !s.warming && s.frames > 0;
+  $('buildingResults').hidden = !(B.on && live);
+  $('verdict').hidden = !(B.on && live);
+  if (B.on && live) {
+    setText($('dew'), f(B.dewC) + unit());
+    setText($('mold'), f(B.moldC) + unit());
+    setText($('fRsiMin'), num(B.fRsiMin) ? B.fRsiMin.toFixed(2) : '--');
+    setText($('fRsiReq'), num(B.fRsiReq) ? B.fRsiReq.toFixed(2) : '--');
+    const risk = num(B.fRsiMin) && num(B.fRsiReq) && B.fRsiMin < B.fRsiReq;
+    $('verdict').dataset.level = risk ? 'risk' : 'ok';
+    setText($('verdict'), (risk ? 'Mold risk: the coldest point is below the required fRsi.'
+      : num(B.fRsiMin) ? 'No mold risk at the coldest point.' : 'No fRsi yet: set the indoor and outdoor air.')
+      + (B.valid ? '' : ' Inside-outside difference under 10 °C: not reliable.'));
+  }
+  const rec = s.recording || {}, secs = Math.max(0, rec.seconds | 0);
+  setText($('recBtn'), rec.on ? 'Stop ' + Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0') : 'Record');
+  setAttr($('recBtn'), 'aria-pressed', !!rec.on);
+  $('recDot').hidden = !rec.on;
+  if (rec.on && !wasRecording) snack('Recording' + (rec.codec ? ', ' + rec.codec : ''));
+  if (!rec.on && wasRecording) snack('Video saved on the phone');
+  wasRecording = !!rec.on;
+  const m = s.monitor || {};
+  setText($('monitorBtn'), m.active ? 'Stop monitoring' : 'Start monitoring');
+  setInput('logInterval', m.intervalSec);
+  setInput('snapshotMin', m.snapshotMin);
+  setText($('monitorInfo'), m.active
+    ? 'Recording since ' + (m.startMs ? new Date(m.startMs).toLocaleString() : 'now') + ': ' + (m.rows | 0) + ' samples in ' + m.file + '.'
+    : (m.rows ? 'Last session: ' + m.rows + ' samples in ' + m.file + '.' : 'Logs max, min, center, spot and every area to a CSV on the phone, also with the screen off.'));
+  if (regionCount !== regions.length) { regionCount = regions.length; drawChart(); }
+  $('screen').dataset.alarm = !!s.alarm;
+  setText($('alarm'), !s.alarm ? '' : s.rateHigh ? 'Alarm: the max is rising ' + fd(s.rate) + unit() + ' per minute.'
+    : 'Alarm: something is above ' + f(set.alarmC) + unit() + '.');
+  if (s.phase === 'disconnected') show('empty', 'Camera disconnected', 'Plug the thermal camera into the phone.', 'No camera');
+  else if (s.phase === 'connecting') show('loading', 'Connecting', 'Opening the USB camera.', 'Connecting');
+  else if (!live) show('loading', 'Warming up', 'The sensor calibrates itself for a few seconds.', 'Warming up');
+  else {
+    show('live', null, null, 'Live');
+    setText($('fps'), num(s.fps) ? ', ' + s.fps.toFixed(0) + ' fps' : '');
+    setText($('max'), f(s.max)); setText($('min'), f(s.min));
+    setText($('center'), f(s.center)); setText($('spot'), f(s.spot));
+    if (glOn) GL.watch();
+  }
+  const parts = [];
+  if (s.status) parts.push(s.status);
+  if (s.emissivity !== null && s.emissivity !== undefined) parts.push('emissivity ' + s.emissivity);
+  if (s.sensorVtemp >= 0) parts.push('sensor ' + s.sensorVtemp);
+  if (s.serial) parts.push('SN ' + s.serial);
+  setText($('status'), parts.join(', '));
+  setAttr($('gainHigh'), 'aria-pressed', s.gain === 'high');
+  setAttr($('gainLow'), 'aria-pressed', s.gain === 'low');
+  document.querySelectorAll('[data-palette]').forEach(b => setAttr(b, 'aria-pressed', b.dataset.palette === s.palette));
+  const dn = s.denoise | 0;
+  setText($('denoise'), dn);
+  $('denoiseDown').disabled = dn <= 0;
+  $('denoiseUp').disabled = dn >= 3;
+}
+
+// capture feedback
+let snackTimer;
+const snack = text => { const n = $('snack'); setText(n, text); n.hidden = false; clearTimeout(snackTimer); snackTimer = setTimeout(() => { n.hidden = true; }, 3000); };
 
 // --- trend chart ----------------------------------------------------------------------
-let samples = [], events = [], since = 0, startMs = 0, regionCount = 0;
+let samples = [], events = [], since = 0, startMs = 0;
 const NAMES = ['Max', 'Min', 'Area 1', 'Area 2', 'Area 3', 'Area 4', 'Area 5', 'Area 6'];
 const COL = k => k < 2 ? k + 1 : k + 3;   // sample columns: t, max, min, center, spot, r1..r6
 const svgNS = 'http://www.w3.org/2000/svg';
@@ -680,32 +784,41 @@ const el = (n, a) => { const x = document.createElementNS(svgNS, n); for (const 
 let geo = null;
 
 async function history() {
+  let again = document.hidden ? 10000 : 3000;
   try {
-    const h = await (await fetch(url('history?since=' + since))).json();
-    if (h.startMs !== startMs) { samples = []; events = []; startMs = h.startMs; }
-    samples.push(...h.samples);
-    events.push(...h.events);
+    const h = await getJSON('history?since=' + since, 8000);
+    if (h.startMs !== startMs) {
+      // a new monitoring session: its first samples may be older than the cursor of the last one
+      const complete = since === 0;
+      samples = []; events = []; startMs = h.startMs; since = 0;
+      if (!complete) { again = 0; drawChart(); return; }
+    }
+    for (const x of h.samples || []) if (Array.isArray(x) && num(x[0])) samples.push(x);
+    for (const x of h.events || []) if (Array.isArray(x) && num(x[0])) events.push(x);
     if (samples.length) since = samples[samples.length - 1][0];
-    if (h.events.length) since = Math.max(since, h.events[h.events.length - 1][0]);
-    draw();
+    if (events.length) since = Math.max(since, events[events.length - 1][0]);
+    drawChart();
   } catch (e) { /* poll() reports the connection */ }
-  setTimeout(history, 3000);
+  finally { setTimeout(history, again); }
 }
 
-function draw() {
+function drawChart() {
   const svg = $('chartSvg');
-  const W = svg.clientWidth || 600, H = 220, L = 48, R = 12, T = 12, B = 28;
+  if (!svg.clientWidth) { geo = null; return; }   // the Monitor tab is closed: draw when it opens
+  const W = svg.clientWidth, H = 220, L = 48, R = 12, T = 12, B = 28;
   svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
   svg.replaceChildren();
+  $('tip').hidden = true;
   const series = Math.min(8, 2 + regionCount);
-  if (samples.length < 2) {
+  let lo = Infinity, hi = -Infinity;
+  for (const s of samples) for (let k = 0; k < series; k++) { const v = s[COL(k)]; if (num(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
+  if (samples.length < 2 || !isFinite(lo)) {
     svg.append(Object.assign(el('text', { x: L, y: H / 2, class: 'empty' }), { textContent: startMs ? 'Collecting the first samples.' : 'Start monitoring to record a trend.' }));
+    svg.setAttribute('aria-label', 'Temperature over time: no data yet');
     $('legend').replaceChildren();
     geo = null;
     return;
   }
-  let lo = Infinity, hi = -Infinity;
-  for (const s of samples) for (let k = 0; k < series; k++) { const v = s[COL(k)]; if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
   if (hi - lo < 1) { hi += 0.5; lo -= 0.5; }
   const t0 = samples[0][0], t1 = samples[samples.length - 1][0];
   const X = t => L + (t - t0) / Math.max(1e-3, t1 - t0) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
@@ -714,20 +827,23 @@ function draw() {
     svg.append(el('line', { x1: L, x2: W - R, y1: y, y2: y, class: 'grid' }));
     svg.append(Object.assign(el('text', { x: 4, y: y + 4, class: 'tick' }), { textContent: f(v) }));
   }
-  const span = t1 - t0;
-  svg.append(Object.assign(el('text', { x: L, y: H - 8, class: 'tick' }), { textContent: span < 120 ? span.toFixed(0) + ' s' : span < 7200 ? (span / 60).toFixed(0) + ' min' : (span / 3600).toFixed(1) + ' h' }));
+  const span = t1 - t0, spanText = span < 120 ? span.toFixed(0) + ' s' : span < 7200 ? (span / 60).toFixed(0) + ' min' : (span / 3600).toFixed(1) + ' h';
+  svg.append(Object.assign(el('text', { x: L, y: H - 8, class: 'tick' }), { textContent: spanText }));
   for (const [t] of events) if (t >= t0 && t <= t1) svg.append(el('line', { x1: X(t), x2: X(t), y1: T, y2: H - B, class: 'event' }));
   for (let k = 0; k < series; k++) {
     let d = '', pen = false;
     for (const s of samples) {
       const v = s[COL(k)];
-      if (v == null) { pen = false; continue; }
+      if (!num(v)) { pen = false; continue; }
       d += (pen ? 'L' : 'M') + X(s[0]).toFixed(1) + ' ' + Y(v).toFixed(1);
       pen = true;
     }
-    svg.append(el('path', { d, class: 'line', stroke: 'var(--series-' + (k + 1) + ')' }));
+    if (d) svg.append(el('path', { d, class: 'line', stroke: 'var(--series-' + (k + 1) + ')' }));
   }
   svg.append(el('line', { id: 'cross', x1: 0, x2: 0, y1: T, y2: H - B, class: 'cross', visibility: 'hidden' }));
+  const lastS = samples[samples.length - 1];
+  svg.setAttribute('aria-label', 'Temperature over the last ' + spanText + ', ' + samples.length + ' samples. Latest: '
+    + Array.from({ length: series }, (_, k) => NAMES[k] + ' ' + f(lastS[COL(k)])).join(', ') + unit() + '.');
   $('legend').replaceChildren(...Array.from({ length: series }, (_, k) => {
     const sp = document.createElement('span'), i = document.createElement('i');
     i.style.background = 'var(--series-' + (k + 1) + ')';
@@ -738,31 +854,37 @@ function draw() {
 }
 
 $('chartSvg').onpointermove = e => {
-  if (!geo) return;
+  if (!geo || !samples.length) return;
   const r = $('chartSvg').getBoundingClientRect();
   const x = (e.clientX - r.left) / r.width * geo.W;
   const t = geo.t0 + (x - geo.L) / (geo.W - geo.L - geo.R) * (geo.t1 - geo.t0);
-  let best = samples[0];
-  for (const s of samples) if (Math.abs(s[0] - t) < Math.abs(best[0] - t)) best = s;
+  // samples are in time order: binary search for the nearest
+  let a = 0, b = samples.length - 1;
+  while (b - a > 1) { const m = (a + b) >> 1; if (samples[m][0] < t) a = m; else b = m; }
+  const best = Math.abs(samples[a][0] - t) <= Math.abs(samples[b][0] - t) ? samples[a] : samples[b];
   const cx = geo.X(best[0]);
   const cross = document.getElementById('cross');
-  cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.setAttribute('visibility', 'visible');
+  if (cross) { cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.setAttribute('visibility', 'visible'); }
   const when = new Date(startMs + best[0] * 1000).toLocaleTimeString();
   const lines = [when];
-  for (let k = 0; k < geo.series; k++) { const v = best[COL(k)]; if (v != null) lines.push(NAMES[k] + ' ' + f(v) + (unitF ? ' °F' : ' °C')); }
+  for (let k = 0; k < geo.series; k++) { const v = best[COL(k)]; if (num(v)) lines.push(NAMES[k] + ' ' + f(v) + unit()); }
   const ev = events.filter(([et]) => Math.abs(et - best[0]) <= (geo.t1 - geo.t0) / 100).map(x => x[1]);
-  $('tip').textContent = lines.concat(ev).join('\n');
-  $('tip').style.whiteSpace = 'pre';
-  $('tip').hidden = false;
-  $('tip').style.left = Math.min(r.width - 180, Math.max(0, cx / geo.W * r.width + 12)) + 'px';
+  const tip = $('tip');
+  tip.textContent = lines.concat(ev).join('\n');
+  tip.style.whiteSpace = 'pre';
+  tip.hidden = false;
+  tip.style.left = Math.max(0, Math.min(r.width - tip.offsetWidth - 4, cx / geo.W * r.width + 12)) + 'px';
 };
 $('chartSvg').onpointerleave = () => { $('tip').hidden = true; const c = document.getElementById('cross'); if (c) c.setAttribute('visibility', 'hidden'); };
-window.addEventListener('resize', draw);
-history();
+let resizeTimer = 0;
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawChart, 100); });
+
 // --- live view: radiometric WebSocket + WebGL2, MJPEG as the fallback ---------------------
 const GL = (() => {
-  const canvas = $('gl'), ov = $('ov'), gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false });
-  if (!gl || !('DecompressionStream' in window)) return null;
+  const canvas = $('gl'), ov = $('ov');
+  if (!('DecompressionStream' in window) || !('WebSocket' in window)) return null;
+  const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false });
+  if (!gl) return null;
   const VS = `#version 300 es
 in vec2 aPos; in vec2 aUv; out vec2 uv;
 void main() { gl_Position = vec4(aPos, 0.0, 1.0); uv = aUv; }`;
@@ -793,18 +915,26 @@ void main() {
     idx = mix(a, b, clamp(x - x0, 0.0, 1.0)) / 255.0; }
   o = texture(uLut, vec2((idx * 255.0 + 0.5) / 256.0, 0.5));
 }`;
-  const sh = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x);
-    if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
-  const prog = gl.createProgram();
-  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
-  const tex = (filter) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; };
-  const tVals = tex(gl.NEAREST), tCurve = tex(gl.NEAREST), tLut = tex(gl.LINEAR);
-  const buf = gl.createBuffer();
-  const u = n => gl.getUniformLocation(prog, n);
+  const UNIFORMS = ['uVals', 'uCurve', 'uLut', 'uLo', 'uHi', 'uEq', 'uIso', 'uAlarm', 'uBld', 'uDew', 'uMold', 'uAlarmC', 'uDewC', 'uMoldC'];
+  let R = null;   // GPU objects; rebuilt after the context is lost and restored
+  function init() {
+    const sh = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x);
+      if (!gl.getShaderParameter(x, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(x)); return x; };
+    const prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(prog));
+    const tex = (filter) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; };
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    const U = {};
+    for (const n of UNIFORMS) U[n] = gl.getUniformLocation(prog, n);
+    R = { prog, U, tVals: tex(gl.NEAREST), tCurve: tex(gl.NEAREST), tLut: tex(gl.LINEAR), buf: gl.createBuffer(),
+      aPos: gl.getAttribLocation(prog, 'aPos'), aUv: gl.getAttribLocation(prog, 'aUv') };
+  }
+  try { init(); } catch (e) { console.warn('WebGL unavailable, using MJPEG:', e); return null; }
   const rgb = c => [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
-  const frame = { temps: null, s: null };
+  let last = null;   // newest decoded frame: { s, temps, lut, curve }
 
   // displayed image <-> sensor, as on the phone (Thermal.toSensorF)
   const toSensor = (s, dx, dy) => {
@@ -817,40 +947,49 @@ void main() {
     if (s.mirror) x = 256 - x;
     switch (s.quarter) { case 1: return [192 - y, x]; case 2: return [256 - x, 192 - y]; case 3: return [y, 256 - x]; default: return [x, y]; }
   };
+  const fl = v => num(v) ? v : 0;
 
-  function draw(s, temps, lut, curve) {
+  function render() {
+    if (!last || !R || gl.isContextLost()) return;
+    const { s, temps, lut, curve } = last, U = R.U;
     const dpr = window.devicePixelRatio || 1, w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+    if (!w || !h) return;   // not laid out (e.g. a hidden page)
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; ov.width = w; ov.height = h; }
+    const set = s.settings || {}, B = s.building || {};
     gl.viewport(0, 0, w, h);
-    gl.useProgram(prog);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tVals);
+    gl.useProgram(R.prog);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, R.tVals);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, 256, 192, 0, gl.RED, gl.FLOAT, temps);
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tCurve);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, R.tCurve);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, 512, 1, 0, gl.RED, gl.FLOAT, curve);
-    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, tLut);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, R.tLut);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 256, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, lut);
-    gl.uniform1i(u('uVals'), 0); gl.uniform1i(u('uCurve'), 1); gl.uniform1i(u('uLut'), 2);
-    gl.uniform1f(u('uLo'), s.viewLo); gl.uniform1f(u('uHi'), s.viewHi); gl.uniform1i(u('uEq'), s.viewEq ? 1 : 0);
-    gl.uniform1i(u('uIso'), s.settings.alarmOn ? 1 : 0); gl.uniform1f(u('uAlarm'), s.settings.alarmC);
-    gl.uniform1i(u('uBld'), s.building.on ? 1 : 0); gl.uniform1f(u('uDew'), s.building.dewC); gl.uniform1f(u('uMold'), s.building.moldC);
-    gl.uniform3fv(u('uAlarmC'), rgb(0xd5e51b)); gl.uniform3fv(u('uDewC'), rgb(0x1f8bff)); gl.uniform3fv(u('uMoldC'), rgb(0xff4fd0));
+    gl.uniform1i(U.uVals, 0); gl.uniform1i(U.uCurve, 1); gl.uniform1i(U.uLut, 2);
+    gl.uniform1f(U.uLo, fl(s.viewLo)); gl.uniform1f(U.uHi, fl(s.viewHi)); gl.uniform1i(U.uEq, s.viewEq ? 1 : 0);
+    gl.uniform1i(U.uIso, set.alarmOn && num(set.alarmC) ? 1 : 0); gl.uniform1f(U.uAlarm, fl(set.alarmC));
+    gl.uniform1i(U.uBld, B.on && num(B.dewC) && num(B.moldC) ? 1 : 0); gl.uniform1f(U.uDew, fl(B.dewC)); gl.uniform1f(U.uMold, fl(B.moldC));
+    gl.uniform3fv(U.uAlarmC, rgb(0xd5e51b)); gl.uniform3fv(U.uDewC, rgb(0x1f8bff)); gl.uniform3fv(U.uMoldC, rgb(0xff4fd0));
     const ow = s.outW, oh = s.outH, q = [];
     for (const [px, py, dx, dy] of [[-1, -1, 0, oh], [1, -1, ow, oh], [-1, 1, 0, 0], [1, 1, ow, 0]]) {
       const [sx, sy] = toSensor(s, dx, dy); q.push(px, py, sx / 256, sy / 192);
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(q), gl.STREAM_DRAW);
-    const aPos = gl.getAttribLocation(prog, 'aPos'), aUv = gl.getAttribLocation(prog, 'aUv');
-    gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 16, 0);
-    gl.enableVertexAttribArray(aUv); gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 8);
+    gl.bindBuffer(gl.ARRAY_BUFFER, R.buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(q), gl.STREAM_DRAW);
+    gl.enableVertexAttribArray(R.aPos); gl.vertexAttribPointer(R.aPos, 2, gl.FLOAT, false, 16, 0);
+    gl.enableVertexAttribArray(R.aUv); gl.vertexAttribPointer(R.aUv, 2, gl.FLOAT, false, 16, 8);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     overlay(s, w / ow);
+    if (hover) probe(hover[0], hover[1]);   // the reading under a resting pointer follows the scene
   }
+  // at most one draw per display frame, and none while the page is hidden
+  let pending = 0;
+  const schedule = () => { if (!pending) pending = requestAnimationFrame(() => { pending = 0; render(); }); };
+  if ('ResizeObserver' in window) new ResizeObserver(schedule).observe(canvas);
 
   // markers, areas and labels over the image (the phone's Overlay, in canvas 2D)
   const C = ov.getContext('2d');
   function overlay(s, k) {
     C.clearRect(0, 0, ov.width, ov.height);
-    const z = v => v * k / 3, font = px => `700 ${z(px)}px ui-sans-serif, system-ui, sans-serif`;
+    const z = v => v * k / 3, font = n => `700 ${z(n)}px ui-sans-serif, system-ui, sans-serif`;
     const pill = (text, x, y, color) => {
       C.font = font(22); const w = C.measureText(text).width, p = z(6);
       x = Math.max(p, Math.min(x, ov.width - w - p)); y = Math.max(z(22), Math.min(y, ov.height - p));
@@ -858,18 +997,19 @@ void main() {
       C.fillStyle = color; C.fillText(text, x, y);
     };
     const mark = (sx, sy, color, label) => {
+      if (!num(sx) || !num(sy)) return;
       const [dx, dy] = toDisplay(s, sx + 0.5, sy + 0.5), x = dx * k, y = dy * k, r = z(14);
       C.lineWidth = z(6); C.strokeStyle = 'rgba(0,0,0,0.8)'; C.beginPath(); C.moveTo(x - r, y); C.lineTo(x + r, y); C.moveTo(x, y - r); C.lineTo(x, y + r); C.stroke();
       C.lineWidth = z(3); C.strokeStyle = color; C.stroke();
       pill(label, x + z(16), y < z(40) ? y + z(36) : y - z(12), color);
     };
     if (s.warming || !s.frames) return;
-    const set = s.settings;
+    const set = s.settings || {}, B = s.building || {};
     if (set.markMax) mark(s.maxX, s.maxY, '#ff5a4a', f(s.max) + unit());
     if (set.markMin) mark(s.minX, s.minY, '#38d5ff', f(s.min) + unit());
     if (set.markCenter) mark(128, 96, '#ffffff', f(s.center) + unit());
     if (set.markSpot) mark(s.spotX, s.spotY, '#ffffff', f(s.spot) + unit());
-    s.regions.forEach((r, i) => {
+    (Array.isArray(s.regions) ? s.regions : []).forEach((r, i) => {
       const [ax, ay] = toDisplay(s, r.x, r.y), [bx, by] = toDisplay(s, r.x + r.w, r.y + r.h);
       const x = Math.min(ax, bx) * k, y = Math.min(ay, by) * k, w = Math.abs(ax - bx) * k, h = Math.abs(ay - by) * k;
       C.lineWidth = z(2); C.strokeStyle = '#fff';
@@ -878,48 +1018,103 @@ void main() {
       if (r.max !== undefined) pill((i + 1) + '  max ' + f(r.max) + unit() + (r.w > 1 ? '  avg ' + f(r.avg) + unit() : ''), x + z(2), y > z(34) ? y - z(8) : y + h + z(28), '#fff');
     });
     if (s.alarm) pill(s.rateHigh ? 'Rising ' + fd(s.rate) + unit() + '/min' : 'Alarm', z(10), ov.height - z(14), '#d5e51b');   // max/min are in the readings
-    if (s.building.on) {
-      pill('condensation <= ' + f(s.building.dewC) + unit() + ': ' + (s.building.dewShare * 100).toFixed(1) + '%', z(10), z(30), '#1f8bff');
-      pill('mold risk <= ' + f(s.building.moldC) + unit() + ': ' + (s.building.moldShare * 100).toFixed(1) + '%', z(10), z(62), '#ff4fd0');
+    if (B.on) {
+      const pct = v => num(v) ? (v * 100).toFixed(1) + '%' : '--';
+      pill('condensation <= ' + f(B.dewC) + unit() + ': ' + pct(B.dewShare), z(10), z(30), '#1f8bff');
+      pill('mold risk <= ' + f(B.moldC) + unit() + ': ' + pct(B.moldShare), z(10), z(62), '#ff4fd0');
     }
   }
 
   // hover: the real temperature of any pixel, from the radiometric data
-  canvas.addEventListener('pointermove', e => {
-    if (!frame.temps || !frame.s) return;
-    const r = canvas.getBoundingClientRect(), s = frame.s;
-    const dx = (e.clientX - r.left) / r.width * s.outW, dy = (e.clientY - r.top) / r.height * s.outH;
+  let hover = null;
+  function probe(cx, cy) {
+    if (!last) return;
+    const r = canvas.getBoundingClientRect(), s = last.s;
+    if (!r.width || !r.height) return;
+    const dx = (cx - r.left) / r.width * s.outW, dy = (cy - r.top) / r.height * s.outH;
     const [sx, sy] = toSensor(s, dx, dy), i = Math.min(191, Math.max(0, sy | 0)) * 256 + Math.min(255, Math.max(0, sx | 0));
-    const p = $('probe'); p.hidden = false; p.textContent = f(frame.temps[i]) + unit();
-    p.style.left = Math.min(r.width - 80, e.clientX - r.left + 14) + 'px'; p.style.top = Math.max(0, e.clientY - r.top - 34) + 'px';
-  });
-  canvas.addEventListener('pointerleave', () => { $('probe').hidden = true; });
-
-  let ws = null;
-  function connect() {
-    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + url('/ws'));
-    ws.binaryType = 'arraybuffer';
-    ws.onmessage = async e => {
-      const b = e.data, n = new DataView(b).getUint32(0, true);
-      const s = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n)));
-      const lut = new Uint8Array(b, 4 + n, 768), c8 = new Uint8Array(b, 4 + n + 768, 512);
-      const raw = await new Response(new Blob([new Uint8Array(b, 4 + n + 1280)]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
-      const u16 = new Uint16Array(raw), temps = new Float32Array(u16.length);
-      for (let i = 0; i < u16.length; i++) temps[i] = u16[i] / 100 - 100;
-      const curve = new Float32Array(512); for (let i = 0; i < 512; i++) curve[i] = c8[i];
-      frame.temps = temps; frame.s = s;
-      unitF = s.settings.fahrenheit;
-      requestAnimationFrame(() => draw(s, temps, lut, curve));
-    };
-    ws.onclose = () => setTimeout(connect, 2000);
+    const p = $('probe'); p.hidden = false; setText(p, f(last.temps[i]) + unit());
+    p.style.left = Math.max(0, Math.min(r.width - p.offsetWidth - 4, cx - r.left + 14)) + 'px'; p.style.top = Math.max(0, cy - r.top - 34) + 'px';
   }
-  return { start() {
-    $('screen').dataset.mode = 'gl'; canvas.hidden = false; ov.hidden = false;
-    $('view').removeAttribute('src');   // stop the MJPEG: the phone no longer encodes JPEGs for this page
-    connect();
-  }, reconnect() { if (ws && ws.readyState > 1) connect(); } };
+  canvas.addEventListener('pointermove', e => { hover = [e.clientX, e.clientY]; probe(e.clientX, e.clientY); });
+  const unhover = () => { hover = null; $('probe').hidden = true; };
+  canvas.addEventListener('pointerleave', unhover);
+  canvas.addEventListener('pointercancel', unhover);
+
+  // the GPU can drop the context (driver reset, memory pressure, a backgrounded tab): rebuild when it returns
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); R = null; });
+  canvas.addEventListener('webglcontextrestored', () => {
+    try { init(); schedule(); } catch (e) { console.warn('WebGL not restored, using MJPEG:', e); fallback(); }
+  });
+
+  let ws = null, timer = 0, fails = 0, everFrame = false, lastMsg = 0, seq = 0, shown = 0;
+  function drop() {
+    if (!ws) return;
+    const w = ws; ws = null;
+    w.onopen = w.onmessage = w.onclose = w.onerror = null;
+    try { w.close(); } catch (e) { /* already closed */ }
+  }
+  function retry() {
+    if (timer || document.hidden || !glOn) return;
+    // a network that never lets the socket through (a proxy, an old phone app): MJPEG still works there
+    if (!everFrame && fails >= 4 && !offline) { fallback(); return; }
+    timer = setTimeout(connect, Math.min(10000, 1000 * 2 ** Math.min(fails, 4)));
+  }
+  function connect() {
+    clearTimeout(timer); timer = 0;
+    drop();
+    if (document.hidden || !glOn) return;   // reconnects when the page is shown again
+    let w;
+    try { w = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + url('/ws')); }
+    catch (e) { fails++; retry(); return; }
+    ws = w;
+    w.binaryType = 'arraybuffer';
+    w.onopen = () => { lastMsg = performance.now(); };
+    w.onmessage = async e => {
+      const my = ++seq;
+      lastMsg = performance.now();
+      try {
+        const b = e.data;
+        if (!(b instanceof ArrayBuffer) || b.byteLength < 4) return;
+        const n = new DataView(b).getUint32(0, true);
+        if (4 + n + 1280 > b.byteLength) throw new Error('short frame');
+        const s = parseJSON(new TextDecoder().decode(new Uint8Array(b, 4, n)));
+        const lut = new Uint8Array(b, 4 + n, 768), c8 = new Uint8Array(b, 4 + n + 768, 512);
+        const raw = await new Response(new Blob([new Uint8Array(b, 4 + n + 1280)]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+        if (raw.byteLength < 256 * 192 * 2) throw new Error('short image');
+        if (w !== ws || my < shown) return;   // closed meanwhile, or a newer frame is already decoded
+        shown = my;
+        const u16 = new Uint16Array(raw, 0, 256 * 192), temps = new Float32Array(u16.length);
+        for (let i = 0; i < u16.length; i++) temps[i] = u16[i] / 100 - 100;
+        const curve = new Float32Array(512); for (let i = 0; i < 512; i++) curve[i] = c8[i];
+        if (!(s.outW > 0 && s.outH > 0)) return;
+        last = { s, temps, lut, curve };
+        everFrame = true; fails = 0;
+        unitF = !!(s.settings && s.settings.fahrenheit);
+        schedule();
+      } catch (err) { console.warn('frame skipped:', err); }
+    };
+    w.onclose = () => { if (w !== ws) return; ws = null; fails++; retry(); };
+  }
+  function fallback() {
+    glOn = false; drop(); clearTimeout(timer); timer = 0;
+    $('screen').dataset.mode = 'mjpeg'; canvas.hidden = true; ov.hidden = true; $('probe').hidden = true;
+    reconnect();
+  }
+  return {
+    start() {
+      glOn = true;
+      $('screen').dataset.mode = 'gl'; canvas.hidden = false; ov.hidden = false;
+      $('view').removeAttribute('src');   // stop the MJPEG: the phone no longer encodes JPEGs for this page
+      connect();
+    },
+    reconnect(force) { if (force || !ws || ws.readyState > 1) connect(); },
+    pause() { clearTimeout(timer); timer = 0; drop(); },
+    // the phone says it is live but no frame came for a while: the socket is a zombie (e.g. after a Wi-Fi switch)
+    watch() { if (ws && ws.readyState === 1 && performance.now() - lastMsg > 6000) { lastMsg = performance.now(); connect(); } },
+    canvas,
+  };
 })();
-const unit = () => unitF ? ' °F' : ' °C';
 if (GL) GL.start();
 
 // tabs: one section at a time; the open tab is remembered in this browser
@@ -927,25 +1122,63 @@ const tabs = [...document.querySelectorAll('[role="tab"]')];
 function openTab(t) {
   tabs.forEach(x => { const on = x === t; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; $(x.getAttribute('aria-controls')).hidden = !on; });
   try { localStorage.setItem('emberglass-tab', t.id); } catch (e) { /* storage may be unavailable */ }
+  if (t.id === 'tab-monitor') drawChart();   // its width was unknown while hidden
 }
 tabs.forEach((t, i) => {
   t.onclick = () => openTab(t);
-  t.onkeydown = e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; openTab(n); n.focus(); } };
+  t.onkeydown = e => {
+    const n = e.key === 'ArrowRight' ? tabs[(i + 1) % tabs.length] : e.key === 'ArrowLeft' ? tabs[(i - 1 + tabs.length) % tabs.length]
+      : e.key === 'Home' ? tabs[0] : e.key === 'End' ? tabs[tabs.length - 1] : null;
+    if (n) { e.preventDefault(); openTab(n); n.focus(); }
+  };
 });
-try { const saved = $(localStorage.getItem('emberglass-tab') || ''); if (saved) openTab(saved); } catch (e) { /* default tab */ }
+{
+  let saved = null;
+  try { saved = $(localStorage.getItem('emberglass-tab') || ''); } catch (e) { /* default tab */ }
+  openTab(tabs.includes(saved) ? saved : tabs[0]);
+}
 
 // capture
-let snackTimer;
-const snack = text => { const n = $('snack'); n.textContent = text; n.hidden = false; clearTimeout(snackTimer); snackTimer = setTimeout(() => { n.hidden = true; }, 3000); };
 $('photoBtn').onclick = async e => {
-  const b = e.currentTarget, fl = $('flash'); b.setAttribute('aria-busy', 'true');
+  const b = e.currentTarget, fl = $('flash');
+  if (b.getAttribute('aria-busy') === 'true') return;   // one photo at a time
+  b.setAttribute('aria-busy', 'true');
   fl.classList.remove('on'); void fl.offsetWidth; fl.classList.add('on');   // restart the flash
-  try { const r = await (await fetch(url('cmd?name=photo'))).json(); snack(r.ok ? 'Photo saved on the phone' : r.error); }
-  catch (x) { snack('Photo not taken: the phone is not reachable'); }
+  try { const r = await getJSON('cmd?name=photo', 15000); snack(r.ok ? 'Photo saved on the phone' : r.error || 'Photo not taken'); }
+  catch (x) { snack(x.status === 401 ? 'Photo not taken: PIN needed' : 'Photo not taken: the phone is not reachable'); }
   finally { b.removeAttribute('aria-busy'); }
 };
-let wasRecording = false;
 $('recBtn').onclick = e => cmd('record', e.currentTarget);
+
+// full screen viewer
+const fsTarget = document.querySelector('.screenbox');
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+const toggleFullscreen = () => {
+  try {
+    if (fsEl()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else { const p = (fsTarget.requestFullscreen || fsTarget.webkitRequestFullscreen).call(fsTarget); if (p && p.catch) p.catch(() => {}); }
+  } catch (e) { /* refused, e.g. not from a user gesture */ }
+};
+if (document.fullscreenEnabled || document.webkitFullscreenEnabled) {
+  $('fsBtn').hidden = false;
+  $('fsBtn').onclick = toggleFullscreen;
+  const fsSync = () => { const on = !!fsEl(); setAttr($('fsBtn'), 'aria-pressed', on); setText($('fsBtn'), on ? 'Exit full screen' : 'Full screen'); };
+  document.addEventListener('fullscreenchange', fsSync);
+  document.addEventListener('webkitfullscreenchange', fsSync);
+}
+// keyboard: F full screen, P photo, D draw areas, Esc stops drawing
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.isComposing) return;
+  if (e.target.closest && e.target.closest('input, select, textarea, [contenteditable]')) return;
+  const k = e.key.toLowerCase();
+  if (k === 'f' && !$('fsBtn').hidden) { e.preventDefault(); toggleFullscreen(); }
+  else if (k === 'p') { e.preventDefault(); $('photoBtn').click(); }
+  else if (k === 'd') { e.preventDefault(); $('drawAreas').click(); }
+  else if (e.key === 'Escape' && drawing) { $('drawAreas').click(); tapCancel(); }
+});
+
+poll();
+history();
 </script>
 </body>
 </html>

@@ -23,6 +23,6 @@ Emberglass is an app for USB-C thermal cameras built on the InfiRay Tiny1-C modu
 <li>CSV logging for hours, also with the screen off, with optional time-lapse and trend graph</li>
 </ul>
 
-<b>Web viewer</b>: an optional page on the local network shows the live image, with the temperature of any pixel under the cursor, plus an MJPEG stream for VLC or OBS. No authentication by default; an optional PIN is available.
+<b>Web viewer</b>: a page on the local network shows the live image, with the temperature of any pixel under the cursor, plus an MJPEG stream for VLC or OBS. No authentication by default; an optional PIN is available.
 
 Tested with USB ID 0bda:5840. Cameras with ID 0bda:5830 (InfiRay P2 Pro, Topdon TC001) use the same module; video and temperatures have been confirmed by a user.

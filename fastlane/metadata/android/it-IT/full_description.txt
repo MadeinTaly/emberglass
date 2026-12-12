@@ -1,0 +1,28 @@
+Emberglass è un'app per le termocamere USB-C basate sul modulo InfiRay Tiny1-C (256×192, 25 fps), come le famiglie P2 Pro e TC001. Legge i dati radiometrici completi della camera direttamente tramite usbfs di Linux, senza SDK del produttore e senza servizi Google.
+
+<b>Immagine</b>
+<ul>
+<li>Rendering su GPU con ingrandimento bicubico, otto palette, contrasto a dettaglio migliorato e isoterme</li>
+<li>Tutti e quattro gli orientamenti del telefono; in orizzontale si usa come una fotocamera</li>
+</ul>
+
+<b>Misure</b>
+<ul>
+<li>Massima, minima, centro e punto di misura con un tocco, fino a sei aree di misura</li>
+<li>Emissività (con tabella dei materiali), temperatura riflessa e ambiente, distanza</li>
+<li>Due intervalli: −15…150 °C oppure 50…550 °C</li>
+</ul>
+
+<b>Diagnostica edilizia</b>: pixel a rischio di condensa e di muffa (EN ISO 13788), fattore di temperatura fRsi.
+
+<b>Ispezione elettrica</b>: ΔT rispetto a un'area di riferimento o all'aria ambiente, livelli di gravità, allarme sulla velocità di aumento.
+
+<b>Acquisizione e monitoraggio</b>
+<ul>
+<li>Foto in JPEG più un TIFF radiometrico (°C a 32 bit per pixel), video in H.265 o H.264</li>
+<li>Registrazione CSV per ore, anche a schermo spento, con time-lapse e grafico dell'andamento opzionali</li>
+</ul>
+
+<b>Visualizzatore web</b>: una pagina sulla rete locale mostra l'immagine dal vivo con la temperatura di qualsiasi pixel sotto il cursore, più uno stream MJPEG per VLC o OBS. Nessuna autenticazione di default; è disponibile un PIN opzionale.
+
+Testata con l'ID USB 0bda:5840. Le camere con ID 0bda:5830 (InfiRay P2 Pro, Topdon TC001) usano lo stesso modulo; video e temperature sono stati confermati da un utente.

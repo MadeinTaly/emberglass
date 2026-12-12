@@ -46,17 +46,18 @@ public class MainActivity extends Activity {
     private TextView stats, maxView, minView, spotView, fpsView, panelText;
     private Button recBtn, monitorBtn, areasBtn, paletteBtn, highBtn, lowBtn, contrastBtn, buildingBtn, elecBtn;
     private TrendView trend;
+    private long trendKey = -1;   // what the trend chart last showed; redrawn only when it changes
     private LinearLayout panel;
     private final Button[] tabs = new Button[4];
     private int tab = -1;               // open tab, -1 = panel closed (largest image)
-    private boolean landscape, areaMode, visible, alarmed;
+    private boolean landscape, areaMode, visible, alarmed, started;
+    private android.app.Dialog settingsDialog, batteryDialog;
     private float downX, downY;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         e = Engine.get(this);
         th = e.th;
-        if (e.backgroundStream) e.keepAlive(true);   // saved setting: start the service while in the foreground
         applyWindowFlags();
         buildUi();
         ui.post(refresh);
@@ -75,7 +76,27 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
-        e.findCamera();
+        setIntent(i);
+        // USB attach while running: without the CAMERA permission the UVC device cannot be opened yet
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) e.findCamera();
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        started = true;
+        // Foreground services may only be started from the foreground on Android 12+: a monitoring session
+        // started from the web page while the app was in the background (or the saved background-stream
+        // setting) gets its service and wake locks here. keepAlive catches the start-not-allowed exceptions.
+        if (e.monitor.active() || e.backgroundStream) e.keepAlive(true);
+        if (live != null) live.setActive(true);
+        ui.removeCallbacks(refresh);
+        ui.post(refresh);   // back to the full-rate refresh at once
+    }
+
+    @Override protected void onStop() {
+        started = false;   // refresh drops to the alarm check only
+        if (live != null) live.setActive(false);
+        super.onStop();
     }
 
     @Override protected void onResume() {
@@ -134,6 +155,11 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
+        if (settingsDialog != null) settingsDialog.dismiss();
+        if (batteryDialog != null) batteryDialog.dismiss();
+        settingsDialog = batteryDialog = null;
+        if (shutter != null) { shutter.release(); shutter = null; }
+        if (Debug.activity == this) { Debug.activity = null; Debug.ui = null; }
         // leaving the app stops everything, unless a monitoring session is running
         if (isFinishing() && !e.monitor.active() && !e.backgroundStream) e.shutdown();
         super.onDestroy();
@@ -147,6 +173,11 @@ public class MainActivity extends Activity {
     private void applyWindowFlags() {
         if (e.keepScreenOn) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    /** A UI string in the system language; numbers keep the dot decimal of the readings (Locale.US). */
+    private String tr(int id, Object... args) {
+        return args.length == 0 ? getString(id) : String.format(Locale.US, getString(id), args);
     }
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
@@ -188,6 +219,7 @@ public class MainActivity extends Activity {
         if (gles3()) {
             live = new ThermalView(this, th, SCREEN);
             live.tap = this::onImageTap;
+            live.setActive(started);
             live.footer(false);
             live.clearAreas(() -> safeRun("region", "clear"), landscape);   // the screen shows max/min in the readings; the footer is for exported photos and video
             image = null;
@@ -198,21 +230,22 @@ public class MainActivity extends Activity {
             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             image.setBackgroundColor(SCREEN);
             image.setOnTouchListener(this::onImageTouch);
+            image.setContentDescription(tr(R.string.desc_thermal));
             viewer = image;
         }
 
         // readings, always visible
         LinearLayout score = new LinearLayout(this);
         score.setPadding(dp(4), dp(6), 0, dp(2));
-        maxView = cell(score, "Max", EMBER);
-        minView = cell(score, "Min", ACID);
-        spotView = cell(score, "Spot", INK);
+        maxView = cell(score, tr(R.string.lbl_max), EMBER);
+        minView = cell(score, tr(R.string.lbl_min), ACID);
+        spotView = cell(score, tr(R.string.lbl_spot), INK);
         fpsView = cell(score, "fps", INK);
         stats = text(13, ACID);
 
         // tabs
         LinearLayout tabBar = new LinearLayout(this);
-        String[] names = {"Measure", "Pro", "Monitor", "Info"};
+        String[] names = {tr(R.string.tab_measure), tr(R.string.tab_pro), tr(R.string.tab_monitor), tr(R.string.tab_info)};
         for (int i = 0; i < 4; i++) {
             final int n = i;
             Button t = new Button(this);
@@ -241,10 +274,10 @@ public class MainActivity extends Activity {
         controls.addView(score);
         controls.addView(stats);
         LinearLayout capture = new LinearLayout(this);
-        Button photo = button("Photo", false, v -> onButton("photo"));
-        recBtn = button("● Rec", true, v -> onButton("record"));
-        Button rotate = button("Rotate 90°", false, v -> safeRun("rotate", null));
-        Button settings = button("Settings", false, v -> showSettings());
+        Button photo = button(tr(R.string.btn_photo), false, v -> onButton("photo"));
+        recBtn = button(tr(R.string.btn_rec), true, v -> onButton("record"));
+        Button rotate = button(tr(R.string.btn_rotate90), false, v -> safeRun("rotate", null));
+        Button settings = button(tr(R.string.btn_settings), false, v -> showSettings());
         for (Button b : new Button[]{photo, recBtn, rotate, settings}) capture.addView(b, weight());
         controls.addView(capture);
         controls.addView(tabBar);
@@ -341,10 +374,10 @@ public class MainActivity extends Activity {
         column.setBackgroundColor(PAPER);
         column.setPadding(0, dp(12), 0, dp(12));
         // Arcade press surfaces with text labels (no symbol icons); Photo is the one filled control
-        Button settings = button("Settings", false, v -> showSettings());
-        Button rotate = button("Rotate", false, v -> safeRun("rotate", null));
-        Button shutter = button("Photo", true, v -> onButton("photo"));
-        recBtn = button("● Rec", false, v -> onButton("record"));
+        Button settings = button(tr(R.string.btn_settings), false, v -> showSettings());
+        Button rotate = button(tr(R.string.btn_rotate), false, v -> safeRun("rotate", null));
+        Button shutter = button(tr(R.string.btn_photo), true, v -> onButton("photo"));
+        recBtn = button(tr(R.string.btn_rec), false, v -> onButton("record"));
         View[] order = {settings, rotate, shutter, recBtn};
         for (int i = 0; i < order.length; i++) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(order[i] == shutter ? 64 : 52));
@@ -416,7 +449,7 @@ public class MainActivity extends Activity {
         b.setBackground(st);
         b.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
         b.setOnClickListener(l);
-        b.setContentDescription(shutter ? "Photo" : label);
+        b.setContentDescription(shutter ? tr(R.string.btn_photo) : label);
         return b;
     }
 
@@ -478,39 +511,40 @@ public class MainActivity extends Activity {
         switch (n) {
             case 0: {   // measure
                 LinearLayout r1 = row(), r2 = row(), r3 = row();
-                paletteBtn = button("Palette", false, v -> safeRun("palette", null));
-                contrastBtn = button("Contrast", false, v -> trySet("equalize", th.equalize ? "0" : "1"));
-                Button ffc = button("Shutter FFC", false, v -> safeRun("ffc", null));
+                paletteBtn = button(tr(R.string.btn_palette), false, v -> safeRun("palette", null));
+                contrastBtn = button(tr(R.string.btn_contrast), false, v -> trySet("equalize", th.equalize ? "0" : "1"));
+                Button ffc = button(tr(R.string.btn_ffc), false, v -> safeRun("ffc", null));
                 r1.addView(paletteBtn, weight()); r1.addView(contrastBtn, weight()); r1.addView(ffc, weight());
                 highBtn = button("−15…150 °C", false, v -> safeRun("gain", "1"));
                 lowBtn = button("50…550 °C", false, v -> safeRun("gain", "0"));
                 r2.addView(highBtn, weight()); r2.addView(lowBtn, weight());
-                areasBtn = button("Areas", false, v -> areaMode = !areaMode);
-                Button clear = button("Clear areas", false, v -> safeRun("region", "clear"));
-                Button mirror = button("Mirror", false, v -> safeRun("mirror", null));
+                areasBtn = button(tr(R.string.btn_areas), false, v -> areaMode = !areaMode);
+                Button clear = button(tr(R.string.btn_clear_areas), false, v -> safeRun("region", "clear"));
+                Button mirror = button(tr(R.string.btn_mirror), false, v -> safeRun("mirror", null));
                 r3.addView(areasBtn, weight()); r3.addView(clear, weight()); r3.addView(mirror, weight());
-                note("Range: high sensitivity up to 150 °C, or up to 550 °C for hot objects. Switching recalibrates for a few seconds.");
+                note(tr(R.string.note_range));
                 panelText = text(13, INK);
                 panel.addView(panelText);
                 break;
             }
             case 1: {   // pro
                 LinearLayout r = row();
-                buildingBtn = button("Building", false, v -> trySet("buildingOn", th.buildingOn ? "0" : "1"));
-                elecBtn = button("Electrical", false, v -> trySet("elecOn", th.elecOn ? "0" : "1"));
+                buildingBtn = button(tr(R.string.btn_building), false, v -> trySet("buildingOn", th.buildingOn ? "0" : "1"));
+                elecBtn = button(tr(R.string.btn_electrical), false, v -> trySet("elecOn", th.elecOn ? "0" : "1"));
                 r.addView(buildingBtn, weight()); r.addView(elecBtn, weight());
-                note("Air, humidity, reference and alarms are in Settings.");
+                note(tr(R.string.note_pro));
                 panelText = text(13, INK);
                 panel.addView(panelText);
                 break;
             }
             case 2: {   // monitor
                 LinearLayout r = row();
-                monitorBtn = button("Start monitoring", false, v -> onButton("monitor"));
+                monitorBtn = button(tr(R.string.btn_start_monitoring), false, v -> onButton("monitor"));
                 r.addView(monitorBtn, weight());
                 panelText = text(13, INK);
                 panel.addView(panelText);
                 trend = new TrendView(this);
+                trendKey = -1;
                 panel.addView(trend, new LinearLayout.LayoutParams(-1, dp(170)));
                 break;
             }
@@ -556,20 +590,20 @@ public class MainActivity extends Activity {
                             long secs = (System.currentTimeMillis() - e.recorder.startMs) / 1000;
                             e.recorder.stop();
                             toast(e.status.startsWith("video saved")
-                                    ? String.format(Locale.US, "Video saved, %d:%02d, %s", secs / 60, secs % 60, e.recorder.codecName) : e.status);
+                                    ? tr(R.string.toast_video_saved, secs / 60, secs % 60, e.recorder.codecName) : e.status);
                         } else {
                             e.recorder.start(e.recordRaw);
-                            toast("Recording (" + e.recorder.codecName + ")");
+                            toast(tr(R.string.toast_recording, e.recorder.codecName));
                         }
-                    } catch (Exception ex) { e.setStatus("video failed: " + ex.getMessage()); toast("Video failed: " + ex.getMessage()); }
+                    } catch (Exception ex) { e.setStatus("video failed: " + ex.getMessage()); toast(tr(R.string.toast_video_failed, ex.getMessage())); }
                 }).start();
                 break;
             case "photo":
                 sound(android.media.MediaActionSound.SHUTTER_CLICK);
                 if (live != null) live.flash();
                 new Thread(() -> {
-                    try { e.setStatus("saved " + e.savePhoto()); toast("Photo saved: JPEG + radiometric TIFF"); }
-                    catch (Exception ex) { e.setStatus("photo failed: " + ex.getMessage()); toast("Photo failed: " + ex.getMessage()); }
+                    try { e.setStatus("saved " + e.savePhoto()); toast(tr(R.string.toast_photo_saved)); }
+                    catch (Exception ex) { e.setStatus("photo failed: " + ex.getMessage()); toast(tr(R.string.toast_photo_failed, ex.getMessage())); }
                 }).start();
                 break;
             default: safeRun(id, null);
@@ -585,7 +619,9 @@ public class MainActivity extends Activity {
     }
 
     private void toast(String text) {
-        ui.post(() -> android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show());
+        // called from worker threads that can outlive the activity: no activity reference in the toast
+        android.content.Context app = getApplicationContext();
+        ui.post(() -> android.widget.Toast.makeText(app, text, android.widget.Toast.LENGTH_SHORT).show());
     }
 
     /**
@@ -594,29 +630,30 @@ public class MainActivity extends Activity {
      */
     void askBattery(boolean force) {
         android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
-        if (pm.isIgnoringBatteryOptimizations(getPackageName())) return;
+        if (pm == null || isFinishing() || pm.isIgnoringBatteryOptimizations(getPackageName())) return;
+        if (batteryDialog != null && batteryDialog.isShowing()) return;
         android.content.SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
         if (!force && p.getBoolean("batteryAsked", false)) return;
         p.edit().putBoolean("batteryAsked", true).apply();
-        new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Keep running in the background")
-                .setMessage("To stream with the screen off and to monitor for hours, the battery saver must leave Emberglass running. "
-                        + "Allow it in the next screen. On vivo, Xiaomi, Huawei and similar phones also open the app settings "
-                        + "and allow high background power use.")
-                .setPositiveButton("Allow", (d, w) -> {
+        batteryDialog = new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(tr(R.string.battery_title))
+                .setMessage(tr(R.string.battery_message))
+                .setPositiveButton(tr(R.string.battery_allow), (d, w) -> {
                     try {
                         startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                                 android.net.Uri.parse("package:" + getPackageName())));
                     } catch (RuntimeException ex) { openAppSettings(); }
                 })
-                .setNeutralButton("App settings", (d, w) -> openAppSettings())
-                .setNegativeButton("Not now", null)
+                .setNeutralButton(tr(R.string.battery_app_settings), (d, w) -> openAppSettings())
+                .setNegativeButton(tr(R.string.battery_not_now), null)
                 .show();
     }
 
     private void openAppSettings() {
-        startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                android.net.Uri.parse("package:" + getPackageName())));
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + getPackageName())));
+        } catch (RuntimeException ex) { e.setStatus("cannot open the app settings: " + ex.getMessage()); }
     }
 
     private void askNotifications() {
@@ -633,10 +670,11 @@ public class MainActivity extends Activity {
 
     /** Fallback (no ES 3): map through the fitted bitmap of the ImageView. */
     private boolean onImageTouch(View v, MotionEvent ev) {
-        if (ev.getAction() == MotionEvent.ACTION_DOWN) { downX = ev.getX(); downY = ev.getY(); return true; }
-        if (ev.getAction() != MotionEvent.ACTION_UP) return true;
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) { downX = ev.getX(); downY = ev.getY(); return true; }
+        if (ev.getActionMasked() != MotionEvent.ACTION_UP) return true;
+        v.performClick();
         Drawable d = ((ImageView) v).getDrawable();
-        if (d == null) return true;
+        if (d == null || d.getIntrinsicWidth() <= 0 || d.getIntrinsicHeight() <= 0) return true;
         float vw = v.getWidth(), vh = v.getHeight(), sc = Math.min(vw / d.getIntrinsicWidth(), vh / d.getIntrinsicHeight());
         float x0 = (vw - d.getIntrinsicWidth() * sc) / 2, y0 = (vh - d.getIntrinsicHeight() * sc) / 2, k = sc * Thermal.SCALE;
         int ow = th.outW(), oh = th.outH();
@@ -703,6 +741,12 @@ public class MainActivity extends Activity {
 
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
+            if (!started) {   // not visible: no view updates, but still vibrate on alarm (screen-off monitoring)
+                if (th.alarm && !alarmed) vibrate();
+                alarmed = th.alarm;
+                ui.postDelayed(this, 500);
+                return;
+            }
             if (image != null) {   // fallback path renders the composite on the CPU
                 if (visible) th.want();
                 if (th.bitmap != null) image.setImageBitmap(th.bitmap);
@@ -713,29 +757,34 @@ public class MainActivity extends Activity {
             }
             if (live != null) { live.showClearAreas(!th.regions.isEmpty()); live.areaMode = areaMode; }
             boolean on = th.frames > 0 && !th.warming;
-            stats.setText(!on ? (e.cam != null || e.replaying ? "Warming up..." : e.status)
-                    : th.alarm ? "ALARM: above " + th.fmt(th.alarmC)
-                    : areaMode ? "Areas: drag for a box, tap for a point" : "");
+            stats.setText(!on ? (e.cam != null || e.replaying ? tr(R.string.warming_up) : e.status)
+                    : th.alarm ? tr(R.string.alarm_above, th.fmt(th.alarmC))
+                    : areaMode ? tr(R.string.areas_hint) : "");
             stats.setVisibility(stats.getText().length() == 0 ? View.GONE : View.VISIBLE);
             maxView.setText(on ? th.num(th.max) : "--");
             minView.setText(on ? th.num(th.min) : "--");
             spotView.setText(on ? th.num(th.spot) : "--");
             fpsView.setText(on ? String.format(Locale.US, "%.0f", th.camFps) : "--");
             boolean rec = e.recorder.running();
+            String recDesc = rec ? tr(R.string.stop_recording) : tr(R.string.record_video);
+            if (!recDesc.contentEquals(String.valueOf(recBtn.getContentDescription()))) recBtn.setContentDescription(recDesc);
             recBtn.setText(rec ? String.format(Locale.US, (System.currentTimeMillis() / 500) % 2 == 0 ? "● %d:%02d" : "○ %d:%02d", (System.currentTimeMillis() - e.recorder.startMs) / 60000,
-                    (System.currentTimeMillis() - e.recorder.startMs) / 1000 % 60) : "● Rec");
+                    (System.currentTimeMillis() - e.recorder.startMs) / 1000 % 60) : tr(R.string.btn_rec));
             if (paletteBtn != null) paletteBtn.setText(Thermal.PALETTES[th.palette]);
-            if (contrastBtn != null) contrastBtn.setText(th.equalize ? "Detail" : "Linear");
+            if (contrastBtn != null) contrastBtn.setText(th.equalize ? tr(R.string.contrast_detail) : tr(R.string.contrast_linear));
             selected(highBtn, e.gain == 1);
             selected(lowBtn, e.gain == 0);
             selected(areasBtn, areaMode);
             selected(buildingBtn, th.buildingOn);
             selected(elecBtn, th.elecOn);
-            if (monitorBtn != null) monitorBtn.setText(e.monitor.active() ? "Stop monitoring" : "Start monitoring");
+            if (monitorBtn != null) monitorBtn.setText(e.monitor.active() ? tr(R.string.btn_stop_monitoring) : tr(R.string.btn_start_monitoring));
             if (panelText != null) panelText.setText(panelInfo(on));
             if (th.alarm && !alarmed) vibrate();
             alarmed = th.alarm;
-            if (trend != null) trend.invalidate();
+            if (trend != null) {   // samples arrive every intervalSec, not at the 10 Hz refresh
+                long tk = e.monitor.rows() * 64L + th.regionStats.length * 4 + (th.fahrenheit ? 2 : 0) + (e.monitor.active() ? 1 : 0);
+                if (tk != trendKey) { trendKey = tk; trend.invalidate(); }
+            }
             ui.postDelayed(this, 100);
         }
     };
@@ -745,32 +794,32 @@ public class MainActivity extends Activity {
         float[][] rs = th.regionStats;
         if (tab == 0 || tab == 1) {
             for (int i = 0; i < rs.length; i++) {
-                s.append(String.format(Locale.US, "%d  min %s  max %s  avg %s", i + 1, th.num(rs[i][0]), th.num(rs[i][1]), th.num(rs[i][2])));
-                if (th.buildingOn && !Float.isNaN(rs[i][3])) s.append(String.format(Locale.US, "  fRsi %.2f%s", rs[i][3], rs[i][3] < th.fRsiReq ? " RISK" : ""));
+                s.append(tr(R.string.region_line, i + 1, th.num(rs[i][0]), th.num(rs[i][1]), th.num(rs[i][2])));
+                if (th.buildingOn && !Float.isNaN(rs[i][3])) s.append(String.format(Locale.US, "  fRsi %.2f%s", rs[i][3], rs[i][3] < th.fRsiReq ? tr(R.string.risk) : ""));
                 if (th.elecOn && rs[i][5] >= 0) s.append("  ΔT ").append(th.delta(rs[i][4])).append(": ").append(Pro.SEVERITY[(int) rs[i][5]]);
-                if (th.elecOn && !th.elecVsAmbient && i == 0) s.append("  (reference)");
+                if (th.elecOn && !th.elecVsAmbient && i == 0) s.append(tr(R.string.reference));
                 s.append('\n');
             }
         }
         if (tab == 1 && on) {
             if (th.buildingOn) {
-                s.append("Dew point ").append(th.fmt(th.dewC)).append(", mold limit ").append(th.fmt(th.moldC)).append('\n');
-                s.append(String.format(Locale.US, "fRsi coldest %.2f, needed %.2f: %s%n", th.fRsiMin, th.fRsiReq, th.fRsiMin < th.fRsiReq ? "MOLD RISK" : "ok"));
-                if (!th.envelopeValid) s.append("Inside-outside difference under 10 C: fRsi not reliable\n");
+                s.append(tr(R.string.dew_point, th.fmt(th.dewC), th.fmt(th.moldC)));
+                s.append(tr(R.string.frsi_coldest, th.fRsiMin, th.fRsiReq, th.fRsiMin < th.fRsiReq ? tr(R.string.mold_risk_caps) : tr(R.string.fine)));
+                if (!th.envelopeValid) s.append(tr(R.string.envelope_invalid));
             }
             if (th.rateAlarm > 0)
-                s.append(String.format(Locale.US, "Max rising %.1f %s/min%n", th.fahrenheit ? th.rate * 9 / 5 : th.rate, th.fahrenheit ? "F" : "C"));
+                s.append(tr(R.string.max_rising, th.fahrenheit ? th.rate * 9 / 5 : th.rate, th.fahrenheit ? "F" : "C"));
         }
         if (tab == 2) {
-            s.append(e.monitor.active() ? "Recording " + e.monitor.rows() + " samples, every " + e.monitor.intervalSec + " s"
-                    : "Logs every area to a CSV, also with the screen off.");
+            s.append(e.monitor.active() ? tr(R.string.monitor_active, e.monitor.rows(), e.monitor.intervalSec)
+                    : tr(R.string.monitor_idle));
         }
         if (tab == 3) {
             s.append(e.status).append("\nhttp://").append(Engine.ip()).append(':').append(Engine.PORT);
             if (!e.serial.isEmpty()) s.append("\nSN ").append(e.serial).append(", ").append(e.firmware);
-            s.append(String.format(Locale.US, "\nCamera %.0f fps, processed %.0f fps, render %s", th.camFps, th.fps,
+            s.append(tr(R.string.info_camera, th.camFps, th.fps,
                     live != null ? "GPU" : "CPU " + Thermal.SCALE + "x"));
-            if (e.vtemp >= 0) s.append("\nSensor counter ").append(e.vtemp);
+            if (e.vtemp >= 0) s.append(tr(R.string.sensor_counter, e.vtemp));
         }
         return s.toString().trim();
     }
@@ -790,49 +839,49 @@ public class MainActivity extends Activity {
         list.setPadding(dp(20), dp(8), dp(20), dp(8));
         list.setBackgroundColor(PAPER_2);
 
-        section(list, "Units");
+        section(list, tr(R.string.set_units));
         RadioGroup units = new RadioGroup(this);
         units.setOrientation(LinearLayout.HORIZONTAL);
-        RadioButton c = radio("Celsius °C"), f = radio("Fahrenheit °F");
+        RadioButton c = radio(tr(R.string.set_celsius)), f = radio(tr(R.string.set_fahrenheit));
         units.addView(c);
         units.addView(f);
         (th.fahrenheit ? f : c).setChecked(true);
         list.addView(units);
 
-        section(list, "On the image");
-        toggle(list, "Mark the hottest point", "markMax", th.markMax);
-        toggle(list, "Mark the coldest point", "markMin", th.markMin);
-        toggle(list, "Mark the center", "markCenter", th.markCenter);
-        toggle(list, "Mark the tapped spot", "markSpot", th.markSpot);
-        toggle(list, "Color scale bar", "scaleBar", th.scaleBar);
-        toggle(list, "Detail-enhanced contrast (histogram equalization; off = linear)", "equalize", th.equalize);
-        toggle(list, "Mirror the image (camera facing you)", "mirror", th.mirror);
+        section(list, tr(R.string.set_on_image));
+        toggle(list, tr(R.string.set_mark_max), "markMax", th.markMax);
+        toggle(list, tr(R.string.set_mark_min), "markMin", th.markMin);
+        toggle(list, tr(R.string.set_mark_center), "markCenter", th.markCenter);
+        toggle(list, tr(R.string.set_mark_spot), "markSpot", th.markSpot);
+        toggle(list, tr(R.string.set_scale_bar), "scaleBar", th.scaleBar);
+        toggle(list, tr(R.string.set_equalize), "equalize", th.equalize);
+        toggle(list, tr(R.string.set_mirror), "mirror", th.mirror);
         Button clear = new Button(this);
-        clear.setText("Clear measurement areas");
+        clear.setText(tr(R.string.set_clear_areas));
         clear.setAllCaps(false);
         clear.setOnClickListener(v -> safeRun("region", "clear"));
         list.addView(clear);
 
-        section(list, "Temperature alarm");
-        toggle(list, "Highlight everything above the threshold, vibrate on alarm", "alarmOn", th.alarmOn);
-        EditText alarmC = temperature(list, "Threshold", "alarmC", th.alarmC);
+        section(list, tr(R.string.set_alarm));
+        toggle(list, tr(R.string.set_alarm_on), "alarmOn", th.alarmOn);
+        EditText alarmC = temperature(list, tr(R.string.set_threshold), "alarmC", th.alarmC);
 
-        section(list, "Color scale");
-        toggle(list, "Lock the scale (otherwise automatic)", "rangeLock", th.rangeLock);
-        EditText lo = temperature(list, "Scale from", "rangeLo", th.rangeLo);
-        EditText hi = temperature(list, "Scale to", "rangeHi", th.rangeHi);
+        section(list, tr(R.string.set_color_scale));
+        toggle(list, tr(R.string.set_range_lock), "rangeLock", th.rangeLock);
+        EditText lo = temperature(list, tr(R.string.set_scale_from), "rangeLo", th.rangeLo);
+        EditText hi = temperature(list, tr(R.string.set_scale_to), "rangeHi", th.rangeHi);
 
-        section(list, "Measurement corrections (sent to the camera)");
-        EditText ems = plain(list, "Emissivity, 0.01 to 1", "emissivity", e.corrEmissivity);
-        EditText refl = temperature(list, "Reflected temperature", "reflectedC", e.corrReflectedC);
-        EditText amb = temperature(list, "Ambient temperature", "ambientC", e.corrAmbientC);
-        plain(list, "Distance to the object, m", "distanceM", e.corrDistanceM);
+        section(list, tr(R.string.set_corrections));
+        EditText ems = plain(list, tr(R.string.set_emissivity), "emissivity", e.corrEmissivity);
+        EditText refl = temperature(list, tr(R.string.set_reflected), "reflectedC", e.corrReflectedC);
+        EditText amb = temperature(list, tr(R.string.set_ambient), "ambientC", e.corrAmbientC);
+        plain(list, tr(R.string.set_distance), "distanceM", e.corrDistanceM);
         TextView ml = text(14, MUTED);
-        ml.setText("Material (sets the emissivity)");
+        ml.setText(tr(R.string.set_material));
         list.addView(ml);
         android.widget.Spinner materials = new android.widget.Spinner(this);
         String[] mats = new String[Pro.MATERIALS.length + 1];
-        mats[0] = "Choose a material...";
+        mats[0] = tr(R.string.set_choose_material);
         System.arraycopy(Pro.MATERIALS, 0, mats, 1, Pro.MATERIALS.length);
         android.widget.ArrayAdapter<String> ad = new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_item, mats);
         ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
@@ -840,47 +889,45 @@ public class MainActivity extends Activity {
         materials.setMinimumHeight(dp(48));
         list.addView(materials);
 
-        section(list, "Building diagnostics");
-        toggle(list, "Show condensation and mold risk, compute fRsi", "buildingOn", th.buildingOn);
-        EditText air = temperature(list, "Indoor air temperature", "airC", th.airC);
-        plain(list, "Indoor relative humidity, %", "rh", th.rh);
-        EditText out = temperature(list, "Outdoor air temperature", "outC", th.outC);
+        section(list, tr(R.string.set_building));
+        toggle(list, tr(R.string.set_building_on), "buildingOn", th.buildingOn);
+        EditText air = temperature(list, tr(R.string.set_indoor_air), "airC", th.airC);
+        plain(list, tr(R.string.set_humidity), "rh", th.rh);
+        EditText out = temperature(list, tr(R.string.set_outdoor_air), "outC", th.outC);
         TextView bh = text(13, MUTED);
-        bh.setText("Blue: below the dew point (condensation). Pink: surface humidity over 80% (mold risk, EN ISO 13788). "
-                + "fRsi needs at least 10 C between inside and outside, steady for hours.");
+        bh.setText(tr(R.string.set_building_help));
         list.addView(bh);
 
-        section(list, "Electrical inspection");
-        toggle(list, "Rise of each area and severity", "elecOn", th.elecOn);
+        section(list, tr(R.string.set_electrical));
+        toggle(list, tr(R.string.set_elec_on), "elecOn", th.elecOn);
         RadioGroup ref = new RadioGroup(this);
-        RadioButton r1 = radio("Compare with area 1 (similar part)"), r2 = radio("Compare with ambient air");
+        RadioButton r1 = radio(tr(R.string.set_ref_area1)), r2 = radio(tr(R.string.set_ref_ambient));
         ref.addView(r1);
         ref.addView(r2);
         (th.elecVsAmbient ? r2 : r1).setChecked(true);
         ref.setOnCheckedChangeListener((g, id) -> trySet("elecRef", r2.isChecked() ? "ambient" : "area1"));
         list.addView(ref);
-        plain(list, "Rate alarm: max rising faster than, per minute (0 = off)", "rateAlarm", th.rateAlarm);
+        plain(list, tr(R.string.set_rate_alarm), "rateAlarm", th.rateAlarm);
         TextView eh = text(13, MUTED);
-        eh.setText("Severity after NETA MTS Table 100.18. Ambient air is the indoor air temperature above. "
-                + "Compare components under similar load.");
+        eh.setText(tr(R.string.set_elec_help));
         list.addView(eh);
 
-        section(list, "Monitoring");
-        plain(list, "Log every, seconds", "logInterval", e.monitor.intervalSec);
-        plain(list, "Time-lapse photo every, minutes (0 = off)", "snapshotMin", e.monitor.snapshotMin);
+        section(list, tr(R.string.set_monitoring));
+        plain(list, tr(R.string.set_log_every), "logInterval", e.monitor.intervalSec);
+        plain(list, tr(R.string.set_timelapse), "snapshotMin", e.monitor.snapshotMin);
         TextView where = text(13, MUTED);
-        where.setText("Logs and time-lapse go to Android/data/app.emberglass/files/monitor. The CSV is also at /log.csv on the web page.");
+        where.setText(tr(R.string.set_monitor_where));
         list.addView(where);
 
-        section(list, "Web");
-        toggle(list, "Allow control from the browser", "remoteControl", e.remoteControl);
-        EditText pin = field(list, "PIN for the browser (empty = none)", e.webPin, InputType.TYPE_CLASS_NUMBER);
+        section(list, tr(R.string.set_web));
+        toggle(list, tr(R.string.set_remote), "remoteControl", e.remoteControl);
+        EditText pin = field(list, tr(R.string.set_pin), e.webPin, InputType.TYPE_CLASS_NUMBER);
 
-        section(list, "Phone");
-        toggle(list, "Keep the screen on", "keepScreenOn", e.keepScreenOn);
-        toggle(list, "Keep streaming with the screen off or the phone locked", "backgroundStream", e.backgroundStream);
+        section(list, tr(R.string.set_phone));
+        toggle(list, tr(R.string.set_keep_screen), "keepScreenOn", e.keepScreenOn);
+        toggle(list, tr(R.string.set_background), "backgroundStream", e.backgroundStream);
         Button battery = new Button(this);
-        battery.setText("Battery saver: let the app run in the background");
+        battery.setText(tr(R.string.set_battery));
         battery.setAllCaps(false);
         battery.setOnClickListener(v -> askBattery(true));
         list.addView(battery);
@@ -910,12 +957,11 @@ public class MainActivity extends Activity {
 
         ScrollView sv = new ScrollView(this);
         sv.addView(list);
-        new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
+        if (settingsDialog != null) settingsDialog.dismiss();   // one at a time
+        settingsDialog = new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
                 .setView(sv)
-                .setPositiveButton("Done", (d, w) -> {
-                    trySet("webPin", pin.getText().toString());
-                    applyWindowFlags();
-                })
+                .setPositiveButton(tr(R.string.set_done), (d, w) -> trySet("webPin", pin.getText().toString()))
+                .setOnDismissListener(d -> applyWindowFlags())   // toggles apply even when closed with Back
                 .show();
     }
 
@@ -947,7 +993,10 @@ public class MainActivity extends Activity {
         sw.setThumbTintList(new android.content.res.ColorStateList(st, new int[]{EMBER, MUTED}));
         sw.setTrackTintList(new android.content.res.ColorStateList(st, new int[]{0x99f85200, RULE}));
         sw.setMinHeight(dp(48));
-        sw.setOnCheckedChangeListener((b, c) -> trySet(key, c ? "1" : "0"));
+        sw.setOnCheckedChangeListener((b, c) -> {
+            trySet(key, c ? "1" : "0");
+            if (c && key.equals("backgroundStream")) { askNotifications(); askBattery(true); }   // runs a foreground service
+        });
         parent.addView(sw);
     }
 
@@ -996,7 +1045,7 @@ public class MainActivity extends Activity {
         public void afterTextChanged(android.text.Editable ed) {
             if (t.getTag() != null) return;
             try { a.apply(ed.toString()); t.setError(null); }
-            catch (RuntimeException ex) { t.setError(ex instanceof NumberFormatException ? "a number" : ex.getMessage()); }
+            catch (RuntimeException ex) { t.setError(ex instanceof NumberFormatException ? t.getContext().getString(R.string.a_number) : ex.getMessage()); }
         }
     }
 
@@ -1010,7 +1059,10 @@ public class MainActivity extends Activity {
     final class TrendView extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        TrendView(android.content.Context c) { super(c); }
+        TrendView(android.content.Context c) {
+            super(c);
+            setContentDescription(tr(R.string.desc_trend));
+        }
 
         @Override protected void onDraw(Canvas cv) {
             int w = getWidth(), h = getHeight();
@@ -1020,7 +1072,7 @@ public class MainActivity extends Activity {
             float[][] s = e.monitor.snapshot();
             if (s.length < 2) {
                 p.setColor(MUTED);
-                cv.drawText(e.monitor.active() ? "Collecting the first samples..." : "Press Monitor to record a trend.", left, h / 2f, p);
+                cv.drawText(e.monitor.active() ? tr(R.string.trend_collecting) : tr(R.string.trend_empty), left, h / 2f, p);
                 return;
             }
             int series = 2 + th.regionStats.length;
@@ -1043,7 +1095,7 @@ public class MainActivity extends Activity {
                 cv.drawText(th.num(v), 0, y + dp(4), p);
             }
             p.setColor(MUTED);
-            cv.drawText(duration(t1 - t0) + " shown", left, h - dp(20), p);
+            cv.drawText(tr(R.string.trend_shown, duration(t1 - t0)), left, h - dp(20), p);
             // lines
             p.setStrokeWidth(dp(2));
             p.setStyle(Paint.Style.STROKE);
@@ -1065,7 +1117,7 @@ public class MainActivity extends Activity {
             // legend: identity never by color alone
             float lx = left;
             for (int k = 1; k <= series; k++) {
-                String name = k == 1 ? "Max" : k == 2 ? "Min" : "Area " + (k - 2);
+                String name = k == 1 ? tr(R.string.lbl_max) : k == 2 ? tr(R.string.lbl_min) : tr(R.string.trend_area, k - 2);
                 p.setColor(SERIES[k - 1]);
                 cv.drawRect(lx, h - dp(10), lx + dp(10), h - dp(2), p);
                 p.setColor(INK);

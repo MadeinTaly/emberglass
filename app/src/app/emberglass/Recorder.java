@@ -40,7 +40,9 @@ final class Recorder {
     boolean running() { return running; }
 
     synchronized void start(boolean radiometric) throws IOException {
-        if (running || (thread != null && thread.isAlive())) return;   // the previous file is still being finished
+        // callers report the exception (the UI would otherwise announce a recording that never started)
+        if (running) throw new IllegalStateException("already recording");
+        if (thread != null && thread.isAlive()) throw new IllegalStateException("previous recording still saving");
         Bitmap first = e.th.freshBitmap(1500);
         if (first == null) throw new IllegalStateException("no image yet");
         int w = first.getWidth() & ~15, h = first.getHeight() & ~15;   // encoders want multiples of 16
@@ -58,8 +60,19 @@ final class Recorder {
         FileOutputStream raw = null;
         String name = "emberglass_" + new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new java.util.Date());
         try {
-            codec = MediaCodec.createEncoderByType(mime);
-            codec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            try {
+                codec = MediaCodec.createEncoderByType(mime);
+                codec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            } catch (IOException | RuntimeException ex) {
+                if (!MediaFormat.MIMETYPE_VIDEO_HEVC.equals(mime)) throw ex;
+                // some HEVC encoders are listed but refuse the configuration: fall back to H.264
+                if (codec != null) { codec.release(); codec = null; }
+                mime = MediaFormat.MIMETYPE_VIDEO_AVC;
+                f.setString(MediaFormat.KEY_MIME, mime);
+                f.setInteger(MediaFormat.KEY_BIT_RATE, 4_000_000);
+                codec = MediaCodec.createEncoderByType(mime);
+                codec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            }
             input = codec.createInputSurface();
             codec.start();
             if (Build.VERSION.SDK_INT >= 29) {
@@ -122,11 +135,12 @@ final class Recorder {
     private void loop(MediaCodec codec, Surface input, MediaMuxer muxer, int w, int h, FileOutputStream raw,
                       ParcelFileDescriptor pfd, Uri uri, String name) {
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-        int[] track = {-1};
+        int[] track = {-1, 0};   // muxer track, samples written
         Bitmap last = null;
         Rect dst = new Rect();
         StringBuilder stamps = new StringBuilder();
         ByteBuffer rb = ByteBuffer.allocate(Thermal.W * Thermal.H * 2).order(ByteOrder.LITTLE_ENDIAN);
+        java.nio.ShortBuffer rs = rb.asShortBuffer();   // one view, reused for every frame
         boolean ok = false;
         try {
             while (running) {
@@ -142,7 +156,7 @@ final class Recorder {
                 c.drawBitmap(b, null, dst, null);
                 input.unlockCanvasAndPost(c);
                 if (raw != null) {
-                    synchronized (e.th.frameLock) { rb.clear(); rb.asShortBuffer().put(e.th.raw); }
+                    synchronized (e.th.frameLock) { rs.clear(); rs.put(e.th.raw); }
                     raw.write(rb.array());
                     stamps.append(frames == 0 ? "" : ",").append(System.currentTimeMillis() - startMs);
                 }
@@ -151,15 +165,16 @@ final class Recorder {
             }
             codec.signalEndOfInputStream();
             drain(codec, muxer, info, track, true);
-            ok = track[0] >= 0 && frames > 0;
+            ok = track[0] >= 0 && track[1] > 0;
         } catch (Exception ex) {
             e.setStatus("recording failed: " + ex.getMessage());
         } finally {
             try { codec.stop(); } catch (RuntimeException ignored) { }
             codec.release();
             input.release();
-            try { if (track[0] >= 0) muxer.stop(); } catch (RuntimeException ex) { ok = false; }
-            muxer.release();
+            // stop() throws on a started muxer with no samples; then the file is dropped anyway
+            try { if (track[0] >= 0 && track[1] > 0) muxer.stop(); } catch (RuntimeException ex) { ok = false; }
+            try { muxer.release(); } catch (RuntimeException ex) { ok = false; }
             try { if (pfd != null) pfd.close(); } catch (IOException ignored) { }
             if (uri != null) {
                 if (ok) {
@@ -196,16 +211,22 @@ final class Recorder {
                 continue;
             }
             if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                track[0] = muxer.addTrack(codec.getOutputFormat());
-                muxer.start();
+                if (track[0] < 0) {   // a muxer takes its tracks only once, before start()
+                    track[0] = muxer.addTrack(codec.getOutputFormat());
+                    muxer.start();
+                }
                 continue;
             }
-            if (i < 0) continue;
+            if (i < 0) {
+                if (eos && System.currentTimeMillis() > deadline) return;
+                continue;
+            }
             ByteBuffer out = codec.getOutputBuffer(i);
             if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) info.size = 0;
             if (info.size > 0 && track[0] >= 0 && out != null) {
                 out.position(info.offset).limit(info.offset + info.size);
                 muxer.writeSampleData(track[0], out, info);
+                track[1]++;
             }
             codec.releaseOutputBuffer(i, false);
             if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return;

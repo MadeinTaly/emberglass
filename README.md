@@ -2,7 +2,7 @@
 
 # Emberglass
 
-[![Release](https://img.shields.io/github/v/release/MadeinTaly/emberglass)](https://github.com/MadeinTaly/emberglass/releases/latest) [![License: MIT](https://img.shields.io/github/license/MadeinTaly/emberglass)](LICENSE) [![Downloads](https://img.shields.io/github/downloads/MadeinTaly/emberglass/total)](https://github.com/MadeinTaly/emberglass/releases)
+[![CI](https://github.com/MadeinTaly/emberglass/actions/workflows/ci.yml/badge.svg)](https://github.com/MadeinTaly/emberglass/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/MadeinTaly/emberglass)](https://github.com/MadeinTaly/emberglass/releases/latest) [![License: MIT](https://img.shields.io/github/license/MadeinTaly/emberglass)](LICENSE) [![Downloads](https://img.shields.io/github/downloads/MadeinTaly/emberglass/total)](https://github.com/MadeinTaly/emberglass/releases)
 
 *Memento ardere.*
 
@@ -25,7 +25,7 @@ The APK is about 230 KB. It is plain Java and OpenGL ES, plus a few hundred line
 | `0bda:5840` | Tiny1-C modules | Tested: video, temperatures and camera commands |
 | `0bda:5830` | InfiRay P2 Pro, Topdon TC001 | Video and temperatures confirmed by a user report ([#1](../../issues/1)); camera commands untested |
 
-Other Tiny1-C based cameras with a `256x384` YUYV stream will probably work too. Reports are welcome.
+Other Tiny1-C based cameras with a `256x384` YUYV stream will probably work too. Reports are welcome (see [CONTRIBUTING.md](CONTRIBUTING.md)). The app needs Android 8.0 or newer and a phone with USB host (OTG) support.
 
 ## Features
 
@@ -33,6 +33,7 @@ Other Tiny1-C based cameras with a `256x384` YUYV stream will probably work too.
 - GPU rendering: the 16-bit temperature field goes to the GPU every frame. Bicubic upscaling, palettes, contrast curve and isotherms all run in a shader.
 - Detail-enhanced contrast (plateau histogram equalization, as in professional cameras) or linear.
 - Eight palettes: iron, rainbow, white hot, black hot, lava, arctic, medical, red hot spots.
+- Isotherm alarm: everything above a threshold is painted in the alarm color, and the phone vibrates. The color scale is automatic or locked to a fixed range.
 - All four phone orientations. Each orientation remembers its own image rotation, set with Rotate 90°. Mirror for a camera that faces you.
 - Portrait shows large readings under the image. Landscape works like a camera: full-screen image, readings at the side, controls in a column, tabs in a faded sheet.
 
@@ -40,8 +41,8 @@ Other Tiny1-C based cameras with a `256x384` YUYV stream will probably work too.
 - Max, min, center and a tap-to-measure spot.
 - Up to six measurement areas (boxes or points), each with min, max and average.
 - Corrections sent to the camera: emissivity (with a materials table), reflected and ambient temperature, distance.
-- Two ranges: −15…150 °C at high sensitivity, or 50…550 °C for hot objects.
-- Shutter FFC, software flat-field and temporal denoise.
+- Two ranges: −15…150 °C at high gain, or 50…550 °C at low gain for hot objects. Switching recalibrates the camera for a few seconds.
+- Shutter FFC, software flat-field (32 frames of a uniform wall) and temporal denoise (levels 0–3).
 - The camera's own start-up calibration is detected and shown as warming up, never as wrong temperatures.
 
 **Building diagnostics**
@@ -56,16 +57,16 @@ Other Tiny1-C based cameras with a `256x384` YUYV stream will probably work too.
 
 **Capture**
 - Photo: a JPEG in the gallery plus a radiometric TIFF in `Documents/Emberglass`. The TIFF holds 32-bit float °C for every pixel, with the settings and measurements as JSON in the file. It opens in ImageJ, MATLAB, Python, QGIS and GDAL.
-- Video: H.265 when the phone has an encoder for it, otherwise H.264. Optionally saves the radiometric frames too.
+- Video: MP4 in `Movies/Emberglass`, H.265 when the phone has an encoder for it, otherwise H.264. Optionally saves the radiometric frames too (256×192 uint16 per frame, in the app's `files/radiometric` folder).
 
 **Monitoring for hours**
-- A CSV sample every N seconds: max, min, center, spot, every area, the alarm state and events.
+- A CSV sample every N seconds (1 s to 1 h): ISO 8601 local time with UTC offset, max, min, center, spot, every area, the alarm state, the rate of rise, the lowest fRsi, the dew point and events. Logs go to `Android/data/app.emberglass/files/monitor/`.
 - Optional time-lapse photos and a trend graph on the phone and the web page.
-- Keeps running with the screen off and the app closed. The app asks once to be exempted from battery optimisation. On vivo, Xiaomi, Huawei and similar phones, also allow high background power use in the app settings.
+- While monitoring, or with *Keep streaming with the screen off* on, a foreground service keeps the camera, the web server and Wi-Fi running with the screen off and the app closed. Otherwise, leaving the app stops everything. The app asks once to be exempted from battery optimisation (see [Troubleshooting](#troubleshooting)).
 
 ## Web interface
 
-The phone shows its address, for example `http://192.168.1.20:8080`. The page receives the radiometric data over a WebSocket and draws it with WebGL, so hovering over the image shows the temperature of any pixel. The whole interface fits the window, with the viewer always visible.
+The Info tab on the phone shows its address, for example `http://192.168.1.20:8080`. The page receives the radiometric data over a WebSocket and draws it with WebGL, so hovering over the image shows the temperature of any pixel. The whole interface fits the window, with the viewer always visible.
 
 | Path | What |
 |---|---|
@@ -75,10 +76,33 @@ The phone shows its address, for example `http://192.168.1.20:8080`. The page re
 | `/snapshot.jpg` | Current frame |
 | `/temps` | Status JSON |
 | `/raw` | Current frame as 256×192 uint16 little-endian; °C = v / 64 − 273.15 |
-| `/history`, `/log.csv` | Monitoring samples and log |
-| `/cmd?name=…&v=…` | Commands: `palette`, `denoise`, `rotate`, `mirror`, `spot`, `region`, `flatfield`, `ffc`, `gain`, `emissivity`, `photo`, `record`, `monitor`, `set` |
+| `/history?since=…` | Monitoring samples as JSON, for the trend graph |
+| `/log.csv` | The current monitoring log |
+| `/cmd?name=…&v=…` | Commands, see below |
 
-There is no authentication by default. Set a PIN in the settings (`http://<phone>:8080/?pin=1234`), or turn off browser control, on networks you do not fully trust. The PIN travels in plain HTTP: it keeps casual visitors out, but does not protect against someone who can read your network traffic.
+Commands and their values:
+
+| `name` | `v` |
+|---|---|
+| `palette` | `iron`, `rainbow`, `white`, `black`, `lava`, `arctic`, `medical`, `redhot`; none = next palette |
+| `denoise` | `0`…`3` |
+| `rotate`, `mirror` | none: rotate 90° more for the current orientation, toggle the mirror |
+| `spot` | `x,y` on the displayed image |
+| `region` | `x,y,w,h` adds an area (a seventh replaces the oldest), `del:<n>` removes area n, `clear` |
+| `flatfield` | none starts it, `clear` removes it |
+| `ffc` | none |
+| `gain` | `1` high (−15…150 °C), `0` low (50…550 °C); none toggles |
+| `emissivity` | `0.01`…`1` |
+| `photo` | none; answers with the saved file names |
+| `record` | `start`, `stop`; none toggles |
+| `monitor` | `start`, `stop` |
+| `set` | `key:value`, any setting, for example `set&v=material:brick` or `set&v=logInterval:30` |
+
+Commands answer `{"ok":true}`, or `{"ok":false,"error":…}` with status 500 when they fail and 403 when they are refused. The server answers GET only. To stop other websites from driving the camera through your browser, `/cmd` is refused when it comes from another origin, or when the page was opened by a public host name without the PIN; scripts such as `curl` work as long as they send no `Origin` header. Temperatures are always in °C, also when the display is in °F.
+
+The server only accepts connections from the local network (private and link-local addresses, and 100.64.0.0/10 as used by Tailscale). A page opened by a public host name, such as a dynamic-DNS or MagicDNS name, needs the PIN.
+
+There is no authentication by default. Set a PIN of up to 8 digits in the settings, or turn off *Allow control from the browser*, on networks you do not fully trust. With a PIN, every URL needs `?pin=…` (for example `http://<phone>:8080/?pin=1234` or `/stream?pin=1234`). The PIN and browser control can only be changed on the phone. After 5 wrong PINs, an address has to wait, doubling up to a minute. The PIN travels in plain HTTP: it keeps casual visitors out, but does not protect against someone who can read your network traffic.
 
 ## Install
 
@@ -88,17 +112,32 @@ Download `emberglass.apk` from the [releases](../../releases), or let [Obtainium
 2. Plug in the thermal camera and allow USB access.
 3. Wait a few seconds while the module calibrates.
 
+Android offers to open Emberglass whenever a supported camera is plugged in.
+
 ## Build
 
-You need the Android SDK (build-tools, platform 35, NDK) and a JDK 17 or newer. Gradle is not used.
+You need the Android SDK (build-tools, platform 35, NDK) and a JDK 17 or newer. Gradle is not used. `build.sh` runs on Linux, macOS and Windows (Git Bash). It finds the SDK through `SDK`, `ANDROID_HOME` or `ANDROID_SDK_ROOT`, then the Android Studio default location, and writes `emberglass.apk`.
 
 ```sh
 ./build.sh          # release build, signed with .signing.env or a local debug key
+./build.sh --check  # compile the Java sources only (no NDK needed)
 DEV=1 ./build.sh    # development build with the /debug channel (state, log, screenshots); never publish it
-test/run.sh         # checks the building-physics math and the TIFF writer
+test/run.sh         # checks the building-physics math and the TIFF writer (plain JDK; Pillow, if installed, reads the TIFF back)
 ```
 
+[CI](.github/workflows/ci.yml) runs the tests and builds a debug-signed APK on every push and pull request; the APK is kept as a workflow artifact for 7 days. It is not a release.
+
 With no camera attached, the app plays `Android/data/app.emberglass/files/replay.raw` (raw 256×384 YUYV frames) in a loop, for demos and emulators.
+
+## Troubleshooting
+
+**"Plug in the thermal camera" with the camera plugged in.** The app looks for a USB video device. Check that the phone supports USB host (OTG); some need it switched on in the settings. Unplug and replug the camera, and allow both the camera permission and the USB access prompt: without the camera permission Android refuses to open any USB camera, and the status says so. A message such as `camera has no 256x384 mode` means the camera is not a Tiny1-C type.
+
+**"Warming up..." for a while.** Normal for the first seconds: the module first sends constant frames, then a few seconds of uncorrected data, and the app hides both rather than showing wrong temperatures. Switching the range recalibrates the camera and shows it again, for up to 30 s. If it never ends, replug the camera. `command channel not answering (video still works)` means temperatures display but corrections, range and FFC cannot be sent.
+
+**Monitoring or streaming stops in the background.** Only monitoring and *Keep streaming with the screen off* keep the app running; leaving the app otherwise stops the camera and the web server. Allow the battery optimisation exemption when asked; the app asks again when you turn either on, and *Settings → Battery saver* opens the prompt at any time. On vivo, Xiaomi, Huawei, OPPO and similar phones, also allow background activity or high background power use for Emberglass in the app's system settings, and lock it in the recent apps list if the phone offers it.
+
+**The web page is not reachable.** The phone and the computer must be on the same network, and the address in the Info tab must be the phone's Wi-Fi address (with mobile data only, or on guest Wi-Fi with client isolation, it will not work). Use `http://`, not `https://`, and port 8080. Beyond 32 connections at once, or 8 from one computer (streams and tabs), the server answers "too many connections": close unused tabs. Connections from outside the local network are dropped, and a public host name needs the PIN. With a PIN set, add `?pin=…` to the URL; a PIN page answers otherwise. If the page loads but buttons do nothing, *Allow control from the browser* is off on the phone, or the page was opened through a public host name without the PIN: open it by the phone's IP address.
 
 ## Safety
 

@@ -1,0 +1,9 @@
+Prima versione pubblica per termocamere USB InfiRay Tiny1-C (P2 Pro / TC001).
+
+- Rendering GPU radiometrico: bicubico, palette, contrasto, isoterme
+- Streaming nel browser con la temperatura sotto il cursore; MJPEG per VLC e Home Assistant
+- Diagnostica edilizia: punto di rugiada, muffa (EN ISO 13788), fRsi
+- Ispezione elettrica: ΔT, gravità in stile NETA, allarme di aumento
+- Fino a sei aree di misura
+- Foto con TIFF radiometrico, video H.265/H.264
+- Log CSV e grafico, anche a schermo spento

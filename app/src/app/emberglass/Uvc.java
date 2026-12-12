@@ -23,6 +23,9 @@ final class Uvc {
     /** Transfer setup, for the status line: alt setting, packet size, URBs. */
     String info = "";
     private final UsbInterface vs0;
+    /** The native reader is a single global stream: only the session that owns it may stop it. */
+    private static Uvc current;
+    private boolean released;
 
     private Uvc(UsbDeviceConnection conn, UsbInterface vs0, int frameSize) {
         this.conn = conn; this.vs0 = vs0; this.frameSize = frameSize;
@@ -93,7 +96,7 @@ final class Uvc {
         p[2] = (byte) fmt; p[3] = (byte) frm;
         put32(p, 4, interval);
         if (c.controlTransfer(0x21, 0x01, 0x0100, vsIf, p, n, 1000) < 0) throw new IOException("probe SET failed");
-        if (c.controlTransfer(0xA1, 0x81, 0x0100, vsIf, p, n, 1000) < 0) throw new IOException("probe GET failed");
+        if (c.controlTransfer(0xA1, 0x81, 0x0100, vsIf, p, n, 1000) < 26) throw new IOException("probe GET failed");
         int maxPayload = u32(p, 22);
         if (c.controlTransfer(0x21, 0x01, 0x0200, vsIf, p, n, 1000) < 0) throw new IOException("commit failed");
 
@@ -118,9 +121,18 @@ final class Uvc {
 
         int frameSize = w * h * 2;
         String setup = (iso ? "iso alt " + best.getAlternateSetting() : "bulk") + ", " + pkt + " B, payload " + maxPayload;
-        int r = start(c.getFileDescriptor(), ep.getAddress(), iso ? 1 : 0, pkt, frameSize);
-        if (r < 0) throw new IOException("stream start failed: errno " + (-r) + " (" + setup + ")");
         Uvc u = new Uvc(c, alt0, frameSize);
+        synchronized (Uvc.class) {
+            // A previous stream's reader may still be returning from read(): give it a moment (-EBUSY).
+            long end = android.os.SystemClock.uptimeMillis() + 2000;
+            int r;
+            while ((r = start(c.getFileDescriptor(), ep.getAddress(), iso ? 1 : 0, pkt, frameSize)) == -16
+                    && android.os.SystemClock.uptimeMillis() < end) {
+                try { Uvc.class.wait(50); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); break; }
+            }
+            if (r < 0) throw new IOException("stream start failed: errno " + (-r) + " (" + setup + ")");
+            current = u;
+        }
         int l = layout();
         u.info = setup + ", " + (l / 100) + " x " + (l % 100) + " packets";
         return u;
@@ -128,11 +140,19 @@ final class Uvc {
 
     /** Stops streaming from any thread; the reader's read() then returns -1. */
     void close() {
-        stop();
+        synchronized (Uvc.class) {
+            if (current == this) stop();
+        }
     }
 
     /** Call from the reader thread after read() returned < 0. */
     void release() {
+        synchronized (Uvc.class) {
+            if (released) return;
+            released = true;
+            if (current == this) current = null;
+            Uvc.class.notifyAll();
+        }
         try { conn.setInterface(vs0); } catch (RuntimeException ignored) { }
         conn.close();
     }

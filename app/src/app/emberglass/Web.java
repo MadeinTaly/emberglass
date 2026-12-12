@@ -1,13 +1,10 @@
 package app.emberglass;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.URLDecoder;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -43,128 +40,282 @@ final class Web {
     private final Thermal th;
     private final Commands cmds;
     private final byte[] page;
-    private ServerSocket server;
+    private volatile ServerSocket server;
+
+    /** Open connections, closed by stop() so streaming threads end with the server. */
+    private final java.util.Set<Socket> clients = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<Socket, Boolean>());
+    /** Streams and sockets each hold a thread; beyond this new connections get 503. */
+    static final int MAX_CLIENTS = 32;
+    private final java.util.concurrent.Semaphore slots = new java.util.concurrent.Semaphore(MAX_CLIENTS);
+    /** Connections from one address (a browser opens about 6; streams and polls share them). */
+    static final int MAX_PER_ADDRESS = 8;
+    private final Map<java.net.InetAddress, int[]> perAddress = new HashMap<>();
+    /** Time for the whole request head, for any single read, and for any single write. */
+    private static final int HEAD_MS = 10000, READ_MS = 10000, WRITE_MS = 10000;
+    /** Output streams in the middle of a write, checked by the watchdog: a stalled client is dropped. */
+    private final java.util.Set<Watched> writers = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<Watched, Boolean>());
+
+    /** Socket output that records when a write started, so the watchdog can close a client stuck in write(). */
+    private static final class Watched extends java.io.FilterOutputStream {
+        final Socket sock;
+        volatile long since;   // ms when the current write began, 0 when not writing
+        Watched(Socket sock) throws IOException { super(sock.getOutputStream()); this.sock = sock; }
+        @Override public void write(int b) throws IOException { write(new byte[]{(byte) b}, 0, 1); }
+        @Override public void write(byte[] b, int off, int len) throws IOException {
+            since = System.currentTimeMillis();
+            try { out.write(b, off, len); } finally { since = 0; }
+        }
+        @Override public void flush() throws IOException {
+            since = System.currentTimeMillis();
+            try { out.flush(); } finally { since = 0; }
+        }
+    }
+
+    private boolean addressSlot(java.net.InetAddress a, boolean take) {
+        synchronized (perAddress) {
+            int[] n = perAddress.get(a);
+            if (take) {
+                if (n == null) perAddress.put(a, n = new int[1]);
+                if (n[0] >= MAX_PER_ADDRESS) return false;
+                n[0]++;
+            } else if (n != null && --n[0] <= 0) perAddress.remove(a);
+            return true;
+        }
+    }
 
     Web(Thermal th, Commands cmds, byte[] page) { this.th = th; this.cmds = cmds; this.page = page; }
 
     void start(int port) throws IOException {
-        server = new ServerSocket(port);
+        final ServerSocket ss = new ServerSocket(port);
+        server = ss;
         Thread t = new Thread(() -> {
-            while (!server.isClosed()) {
+            while (!ss.isClosed()) {
+                Socket s;
                 try {
-                    Socket s = server.accept();
-                    new Thread(() -> handle(s), "http").start();
-                } catch (IOException ignored) { }
+                    s = ss.accept();
+                } catch (IOException e) {
+                    if (ss.isClosed()) break;
+                    try { Thread.sleep(200); } catch (InterruptedException ie) { break; }   // e.g. out of file descriptors: do not spin
+                    continue;
+                }
+                final java.net.InetAddress from = s.getInetAddress();
+                if (!Http.localPeer(from)) {   // only the local network (and Tailscale) may connect
+                    try { s.close(); } catch (IOException ignored) { }
+                    continue;
+                }
+                if (!addressSlot(from, true)) { busy(s); continue; }
+                if (!slots.tryAcquire()) { addressSlot(from, false); busy(s); continue; }
+                clients.add(s);
+                if (ss.isClosed()) {   // stop() ran while this one was being accepted: it missed it in clients
+                    clients.remove(s);
+                    slots.release();
+                    addressSlot(from, false);
+                    try { s.close(); } catch (IOException ignored) { }
+                    break;
+                }
+                try {
+                    Thread h = new Thread(() -> {
+                        try { handle(s); }
+                        finally { clients.remove(s); slots.release(); addressSlot(from, false); }
+                    }, "http");
+                    h.setDaemon(true);
+                    h.start();
+                } catch (Throwable e) {   // OutOfMemoryError: unable to create native thread
+                    clients.remove(s);
+                    slots.release();
+                    addressSlot(from, false);
+                    try { s.close(); } catch (IOException ignored) { }
+                }
             }
         }, "http-accept");
         t.setDaemon(true);
         t.start();
+        Thread w = new Thread(() -> {   // write watchdog: SO_TIMEOUT covers reads only
+            while (!ss.isClosed()) {
+                try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
+                long now = System.currentTimeMillis();
+                for (Watched o : writers) {
+                    long since = o.since;
+                    if (since != 0 && now - since > WRITE_MS) try { o.sock.close(); } catch (IOException ignored) { }
+                }
+            }
+        }, "http-watchdog");
+        w.setDaemon(true);
+        w.start();
+    }
+
+    /** 503 for a connection over the limits; small enough to never block the accept thread. */
+    private static void busy(Socket s) {
+        try (Socket busy = s) {
+            busy.setSoTimeout(1000);
+            send(busy.getOutputStream(), 503, "text/plain", "too many connections".getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ignored) { }
     }
 
     void stop() {
-        try { if (server != null) server.close(); } catch (IOException ignored) { }
+        ServerSocket ss = server;
+        try { if (ss != null) ss.close(); } catch (IOException ignored) { }
+        for (Socket s : clients) try { s.close(); } catch (IOException ignored) { }
+        synchronized (wsLock) {   // native zlib memory; a late client would just make a new one
+            if (wsDeflater != null) { wsDeflater.end(); wsDeflater = null; }
+        }
     }
 
-    private void handle(Socket s) {
-        try (Socket sock = s) {
+    private final Http.PinThrottle pinThrottle = new Http.PinThrottle();
+
+    private void handle(Socket sock) {
+        try {
             sock.setTcpNoDelay(true);
-            InputStream in = sock.getInputStream();
-            BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.ISO_8859_1));
-            String line = r.readLine();
-            if (line == null) return;
-            String wsKey = null;
-            while (true) {
-                String h = r.readLine();
-                if (h == null || h.isEmpty()) break;
-                if (h.regionMatches(true, 0, "Sec-WebSocket-Key:", 0, 18)) wsKey = h.substring(18).trim();
+            sock.setSoTimeout(READ_MS);
+            InputStream in = new java.io.BufferedInputStream(sock.getInputStream());
+            Watched out = new Watched(sock);
+            writers.add(out);
+            Http.Request req;
+            try {
+                req = Http.read(in, System.currentTimeMillis() + HEAD_MS);
+            } catch (Http.BadRequest e) {
+                send(out, e.code, "text/plain", e.getMessage().getBytes(StandardCharsets.UTF_8));
+                return;
             }
-            String[] parts = line.split(" ");
-            if (parts.length < 2) return;
-            String target = parts[1];
-            int q = target.indexOf('?');
-            String path = q < 0 ? target : target.substring(0, q);
-            Map<String, String> args = query(q < 0 ? "" : target.substring(q + 1));
-            OutputStream out = sock.getOutputStream();
-            String pin = cmds.pin();
-            if (!pin.isEmpty() && !path.startsWith("/fonts/") && !java.security.MessageDigest.isEqual(
-                    pin.getBytes(StandardCharsets.UTF_8), String.valueOf(args.get("pin")).getBytes(StandardCharsets.UTF_8))) {
+            if (req == null) return;
+            route(sock, in, out, req);
+        } catch (IOException ignored) {
+            // client went away, timed out or sent garbage
+        } catch (RuntimeException e) {
+            // never let one request kill the app: an uncaught exception on any thread ends the process
+            Debug.log("web: " + e);
+        } finally {
+            writers.removeIf(w -> w.sock == sock);
+            try { sock.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    private void route(Socket sock, InputStream in, OutputStream out, Http.Request req) throws IOException {
+        String path = req.path;
+        Map<String, String> args = req.args;
+        if (!"GET".equals(req.method)) {
+            send(out, 405, "text/plain", "GET only".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        String pin = cmds.pin();
+        boolean fonts = path.startsWith("/fonts/");   // static, public, and requested without the PIN
+        boolean pinOk = false;
+        if (!pin.isEmpty() && !fonts) {
+            java.net.InetAddress from = sock.getInetAddress();
+            if (pinThrottle.locked(from, System.currentTimeMillis())) {
+                send(out, 429, "text/plain", "too many wrong PINs, wait a minute".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            String given = args.get("pin");
+            pinOk = java.security.MessageDigest.isEqual(pin.getBytes(StandardCharsets.UTF_8),
+                    String.valueOf(given).getBytes(StandardCharsets.UTF_8));
+            if (given != null) pinThrottle.result(from, pinOk, System.currentTimeMillis());   // the bare first visit is not a guess
+            if (!pinOk) {
                 send(out, 401, "text/html; charset=utf-8", PIN_PAGE);
                 return;
             }
-            String setting = String.valueOf(args.get("v"));
-            if (path.equals("/cmd") && "set".equals(args.get("name"))
-                    && (setting.startsWith("webPin:") || setting.startsWith("remoteControl:"))) {
-                send(out, 403, "application/json", "{\"ok\":false,\"error\":\"PIN and remote control can only be changed on the phone.\"}".getBytes());
-                return;
+        }
+        // DNS rebinding: a public name pointing at this phone is only served with the correct PIN
+        if (!fonts && !pinOk && !Http.lanHost(req.header("host"))) {
+            send(out, 403, "text/plain; charset=utf-8",
+                    "Open this page by the phone's IP address, or set a PIN on the phone to use a host name.".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        boolean control = path.equals("/cmd") || path.startsWith("/debug/");
+        if (control && !Http.trustedControl(req, pinOk)) {
+            send(out, 403, "application/json",
+                    "{\"ok\":false,\"error\":\"Commands are only accepted from the Emberglass page itself.\"}".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        String setting = String.valueOf(args.get("v"));
+        if (path.equals("/cmd") && "set".equals(args.get("name"))
+                && (setting.startsWith("webPin:") || setting.startsWith("remoteControl:"))) {
+            send(out, 403, "application/json", "{\"ok\":false,\"error\":\"PIN and remote control can only be changed on the phone.\"}".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        if (path.equals("/cmd") && !cmds.remoteControl()) {
+            send(out, 403, "application/json", "{\"ok\":false,\"error\":\"Control from the browser is off on the phone.\"}".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        switch (path) {
+            case "/": sendPage(out); break;
+            case "/stream": stream(out); break;
+            case "/ws": {
+                String key = req.header("sec-websocket-key");
+                String upgrade = req.header("upgrade");
+                if (key == null || upgrade == null || !upgrade.equalsIgnoreCase("websocket") || !Http.validWsKey(key)) {
+                    send(out, 400, "text/plain", "websocket only".getBytes(StandardCharsets.UTF_8));
+                } else if (!"13".equals(req.header("sec-websocket-version"))) {
+                    out.write(("HTTP/1.1 426 Upgrade Required\r\nSec-WebSocket-Version: 13\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            .getBytes(StandardCharsets.ISO_8859_1));
+                    out.flush();
+                } else if (!Http.sameOrigin(req.header("origin"), req.header("host"))) {
+                    // cross-site WebSocket hijacking: browsers always send Origin on WebSockets
+                    send(out, 403, "text/plain", "cross-origin websocket".getBytes(StandardCharsets.UTF_8));
+                } else {
+                    radiometric(sock, in, out, key);
+                }
+                break;
             }
-            if (path.equals("/cmd") && !cmds.remoteControl()) {
-                send(out, 403, "application/json", "{\"ok\":false,\"error\":\"Control from the browser is off on the phone.\"}".getBytes());
-                return;
+            case "/history": {
+                double since = 0;
+                try { since = Double.parseDouble(String.valueOf(args.get("since"))); } catch (NumberFormatException ignored) { }
+                if (Double.isNaN(since) || Double.isInfinite(since)) since = 0;
+                send(out, 200, "application/json", cmds.history(since).getBytes(StandardCharsets.UTF_8));
+                break;
             }
-            switch (path) {
-                case "/": send(out, 200, "text/html; charset=utf-8", page); break;
-                case "/stream": stream(out); break;
-                case "/ws":
-                    if (wsKey == null) send(out, 400, "text/plain", "websocket only".getBytes());
-                    else radiometric(out, wsKey);
-                    break;
-                case "/history": {
-                    double since = 0;
-                    try { since = Double.parseDouble(String.valueOf(args.get("since"))); } catch (NumberFormatException ignored) { }
-                    send(out, 200, "application/json", cmds.history(since).getBytes(StandardCharsets.UTF_8));
-                    break;
-                }
-                case "/log.csv": {
-                    java.io.File f = cmds.logFile();
-                    if (f == null || !f.isFile()) { send(out, 404, "text/plain", "no monitoring log yet".getBytes()); break; }
-                    byte[] b = new byte[(int) f.length()];
-                    try (java.io.FileInputStream fin = new java.io.FileInputStream(f)) {
-                        int n = 0;
-                        while (n < b.length) { int r2 = fin.read(b, n, b.length - n); if (r2 < 0) break; n += r2; }
-                    }
-                    send(out, 200, "text/csv; charset=utf-8", b);
-                    break;
-                }
-                case "/snapshot.jpg": {
-                    th.wantJpeg();
-                    th.freshBitmap(1500);
-                    th.freshBitmap(1500);   // the first fresh frame may predate the JPEG request
-                    byte[] j = th.jpeg;
-                    if (j == null) send(out, 503, "text/plain", "no frame yet".getBytes());
-                    else send(out, 200, "image/jpeg", j);
-                    break;
-                }
-                case "/temps": send(out, 200, "application/json", cmds.statusJson().getBytes(StandardCharsets.UTF_8)); break;
-                case "/raw": {
-                    ByteBuffer b = ByteBuffer.allocate(th.raw.length * 2).order(ByteOrder.LITTLE_ENDIAN);
-                    synchronized (th.frameLock) { b.asShortBuffer().put(th.raw); }
-                    send(out, 200, "application/octet-stream", b.array());
-                    break;
-                }
-                case "/cmd": {
-                    String res;
-                    int code = 200;
-                    try {
-                        res = cmds.run(args.get("name"), args.get("v"));
-                    } catch (Exception e) {
-                        code = 500;
-                        res = "{\"ok\":false,\"error\":\"" + String.valueOf(e.getMessage()).replace("\"", "'") + "\"}";
-                    }
-                    send(out, code, "application/json", res.getBytes(StandardCharsets.UTF_8));
-                    break;
-                }
-                case "/debug/state": case "/debug/log": case "/debug/screen": case "/debug/ui":
-                    debug(out, path, args);
-                    break;
-                default: {
-                    byte[] a = path.startsWith("/fonts/") && path.endsWith(".woff2") && !path.contains("..")
-                            ? cmds.asset(path.substring(1)) : null;
-                    if (a != null) sendCached(out, "font/woff2", a);
-                    else send(out, 404, "text/plain", "not found".getBytes());
-                }
+            case "/log.csv": {
+                java.io.File f = cmds.logFile();
+                if (f == null || !f.isFile()) { send(out, 404, "text/plain", "no monitoring log yet".getBytes(StandardCharsets.UTF_8)); break; }
+                sendFile(out, "text/csv; charset=utf-8", f);
+                break;
             }
-        } catch (IOException ignored) {
-            // client went away
+            case "/snapshot.jpg": {
+                th.wantJpeg();
+                th.freshBitmap(1500);
+                th.freshBitmap(1500);   // the first fresh frame may predate the JPEG request
+                byte[] j = th.jpeg;
+                if (j == null) send(out, 503, "text/plain", "no frame yet".getBytes(StandardCharsets.UTF_8));
+                else send(out, 200, "image/jpeg", j);
+                break;
+            }
+            case "/temps": send(out, 200, "application/json", cmds.statusJson().getBytes(StandardCharsets.UTF_8)); break;
+            case "/raw": {
+                ByteBuffer b;
+                synchronized (th.frameLock) {
+                    b = ByteBuffer.allocate(th.raw.length * 2).order(ByteOrder.LITTLE_ENDIAN);
+                    b.asShortBuffer().put(th.raw);
+                }
+                send(out, 200, "application/octet-stream", b.array());
+                break;
+            }
+            case "/cmd": {
+                String name = args.get("name"), v = args.get("v");
+                if (name == null || !name.matches("[A-Za-z][A-Za-z0-9]{0,31}") || (v != null && v.length() > 256)) {
+                    send(out, 400, "application/json", "{\"ok\":false,\"error\":\"bad command\"}".getBytes(StandardCharsets.UTF_8));
+                    break;
+                }
+                String res;
+                int code = 200;
+                try {
+                    res = cmds.run(name, v);
+                    if (res == null) res = "{\"ok\":true}";
+                } catch (Exception e) {
+                    code = 500;
+                    res = "{\"ok\":false,\"error\":" + Http.json(String.valueOf(e.getMessage())) + "}";
+                }
+                send(out, code, "application/json", res.getBytes(StandardCharsets.UTF_8));
+                break;
+            }
+            case "/debug/state": case "/debug/log": case "/debug/screen": case "/debug/ui":
+                debug(out, path, args);
+                break;
+            default: {
+                byte[] a = path.startsWith("/fonts/") && path.endsWith(".woff2") && path.matches("/fonts/[A-Za-z0-9._-]+")
+                        && !path.contains("..") ? cmds.asset(path.substring(1)) : null;
+                if (a != null) sendCached(out, "font/woff2", a);
+                else send(out, 404, "text/plain", "not found".getBytes(StandardCharsets.UTF_8));
+            }
         }
     }
 
@@ -196,15 +347,22 @@ final class Web {
     private final Object wsLock = new Object();
     private long wsId = -1;
     private byte[] wsMsg;
+    // scratch for building messages, only touched under wsLock (by whichever client thread builds the frame)
+    private final byte[] wsU16 = new byte[Thermal.W * Thermal.H * 2];
+    private final byte[] wsCurve = new byte[Thermal.CURVE_BINS];
+    private byte[] wsZ = new byte[Thermal.W * Thermal.H];   // deflate output, grows if a frame compresses badly
+    private java.util.zip.Deflater wsDeflater;
 
-    /** The message for the newest frame, built once and shared by all clients. */
+    /**
+     * The message for the newest frame, built once and shared by all clients. The returned array is
+     * new for every frame and never written after it is returned: clients send it without the lock.
+     */
     private byte[] wsMessage() {
         synchronized (wsLock) {
             long id = th.published;
             if (id == wsId && wsMsg != null) return wsMsg;
             byte[] json = cmds.statusJson().getBytes(StandardCharsets.UTF_8);
-            byte[] u16 = new byte[Thermal.W * Thermal.H * 2];
-            byte[] curve = new byte[Thermal.CURVE_BINS];
+            byte[] u16 = wsU16, curve = wsCurve;
             synchronized (th.frameLock) {
                 for (int i = 0; i < th.view.length; i++) {
                     int q = Math.round((th.view[i] + 100f) * 100f);
@@ -214,63 +372,74 @@ final class Web {
                 }
                 for (int i = 0; i < curve.length; i++) curve[i] = (byte) Math.max(0, Math.min(255, Math.round(th.viewCurve[i])));
             }
-            java.util.zip.Deflater d = new java.util.zip.Deflater(1);   // fastest level: the phone's CPU matters more
+            java.util.zip.Deflater d = wsDeflater;
+            if (d == null) wsDeflater = d = new java.util.zip.Deflater(1);   // fastest level: the phone's CPU matters more
+            else d.reset();
             d.setInput(u16);
             d.finish();
-            java.io.ByteArrayOutputStream z = new java.io.ByteArrayOutputStream(u16.length / 2);
-            byte[] buf = new byte[16384];
-            while (!d.finished()) z.write(buf, 0, d.deflate(buf));
-            d.end();
+            int zn = 0;
+            while (!d.finished()) {
+                if (zn == wsZ.length) wsZ = java.util.Arrays.copyOf(wsZ, wsZ.length * 2);
+                zn += d.deflate(wsZ, zn, wsZ.length - zn);
+            }
             int[] lut = th.lut();
-            ByteBuffer m = ByteBuffer.allocate(4 + json.length + 768 + curve.length + z.size()).order(ByteOrder.LITTLE_ENDIAN);
-            m.putInt(json.length).put(json);
-            for (int c : lut) m.put((byte) (c >> 16)).put((byte) (c >> 8)).put((byte) c);
-            m.put(curve).put(z.toByteArray());
-            wsMsg = m.array();
+            byte[] m = new byte[4 + json.length + 768 + curve.length + zn];
+            ByteBuffer.wrap(m).order(ByteOrder.LITTLE_ENDIAN).putInt(json.length).put(json);
+            int o = 4 + json.length;
+            for (int c : lut) { m[o++] = (byte) (c >> 16); m[o++] = (byte) (c >> 8); m[o++] = (byte) c; }
+            System.arraycopy(curve, 0, m, o, curve.length);
+            System.arraycopy(wsZ, 0, m, o + curve.length, zn);
+            wsMsg = m;
             wsId = id;
-            return wsMsg;
+            return m;
         }
     }
 
-    private void radiometric(OutputStream out, String key) throws IOException {
-        String accept;
-        try {
-            byte[] sha = java.security.MessageDigest.getInstance("SHA-1")
-                    .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(StandardCharsets.ISO_8859_1));
-            accept = java.util.Base64.getEncoder().encodeToString(sha);
-        } catch (java.security.NoSuchAlgorithmException e) { throw new IOException(e); }
+    private void radiometric(Socket sock, InputStream in, OutputStream out, String key) throws IOException {
         out.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                + "Sec-WebSocket-Accept: " + accept + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                + "Sec-WebSocket-Accept: " + Http.wsAccept(key) + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
         out.flush();
         long last = -1;
-        while (true) {
-            boolean idle;
-            synchronized (th.frameLock) {   // never write to the socket while holding the frame lock
-                if (th.published == last) {
-                    try { th.frameLock.wait(1000); } catch (InterruptedException e) { return; }
+        try {
+            while (true) {
+                // the browser sends pongs and, when leaving, a close frame: answer and drain them
+                while (in.available() > 0) {
+                    Http.Frame f = Http.readFrame(in, 65536);
+                    if (f.opcode == Http.OP_CLOSE) {
+                        int code = f.payload.length >= 2 ? (f.payload[0] & 0xff) << 8 | (f.payload[1] & 0xff) : 1000;
+                        out.write(Http.closeFrame(f.payload.length >= 2 ? code : 1000));
+                        out.flush();
+                        return;
+                    }
+                    if (f.opcode == Http.OP_PING) {
+                        out.write(Http.frameHeader(Http.OP_PONG, f.payload.length));
+                        out.write(f.payload);
+                        out.flush();
+                    }
+                    // pong, text, binary, continuation: nothing to do with them
                 }
-                idle = th.published == last;
+                boolean idle;
+                synchronized (th.frameLock) {   // never write to the socket while holding the frame lock
+                    if (th.published == last) {
+                        try { th.frameLock.wait(1000); } catch (InterruptedException e) { return; }
+                    }
+                    idle = th.published == last;
+                }
+                if (idle) { out.write(Http.frameHeader(Http.OP_PING, 0)); out.flush(); continue; }   // ping keeps the socket alive
+                last = th.published;
+                byte[] msg = wsMessage();
+                out.write(Http.frameHeader(Http.OP_BINARY, msg.length));   // server frames are not masked
+                out.write(msg);
+                out.flush();
             }
-            if (idle) { out.write(new byte[]{(byte) 0x89, 0}); out.flush(); continue; }   // ping keeps the socket alive
-            last = th.published;
-            byte[] msg = wsMessage();
-            // binary frame, server frames are not masked
-            if (msg.length < 126) out.write(new byte[]{(byte) 0x82, (byte) msg.length});
-            else if (msg.length < 65536) out.write(new byte[]{(byte) 0x82, 126, (byte) (msg.length >> 8), (byte) msg.length});
-            else {
-                byte[] h = new byte[10];
-                h[0] = (byte) 0x82; h[1] = 127;
-                for (int i = 0; i < 8; i++) h[2 + i] = (byte) ((long) msg.length >> (56 - 8 * i));
-                out.write(h);
-            }
-            out.write(msg);
-            out.flush();
+        } catch (Http.WsError e) {
+            try { out.write(Http.closeFrame(e.code)); out.flush(); } catch (IOException ignored) { }
         }
     }
 
     private void stream(OutputStream out) throws IOException {
         out.write(("HTTP/1.1 200 OK\r\nCache-Control: no-cache\r\nConnection: close\r\n"
-                + "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n\r\n").getBytes());
+                + "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
         byte[] last = null;
         while (true) {
             byte[] j;
@@ -283,9 +452,10 @@ final class Web {
                 j = th.jpeg;
             }
             last = j;
-            out.write(("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + j.length + "\r\n\r\n").getBytes());
+            // the part's closing CRLF goes with the next boundary: two writes (two packets with NODELAY) per frame
+            out.write(("\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + j.length + "\r\n\r\n")
+                    .getBytes(StandardCharsets.ISO_8859_1));
             out.write(j);
-            out.write("\r\n".getBytes());
             out.flush();
         }
     }
@@ -295,31 +465,59 @@ final class Web {
             + "<form><label>PIN <input name=pin inputmode=numeric autofocus style='font:inherit;padding:8px'></label> "
             + "<button style='font:inherit;padding:8px 16px'>Open</button></form>").getBytes(StandardCharsets.UTF_8);
 
+    private static String reason(int code) {
+        switch (code) {
+            case 200: return "OK";
+            case 400: return "Bad Request";
+            case 401: return "Unauthorized";
+            case 403: return "Forbidden";
+            case 404: return "Not Found";
+            case 405: return "Method Not Allowed";
+            case 429: return "Too Many Requests";
+            case 431: return "Request Header Fields Too Large";
+            case 503: return "Service Unavailable";
+            default: return "Error";
+        }
+    }
+
+    private static void head(OutputStream out, int code, String type, long length, String extra) throws IOException {
+        out.write(("HTTP/1.1 " + code + " " + reason(code) + "\r\nContent-Type: " + type + "\r\nContent-Length: " + length
+                + "\r\nX-Content-Type-Options: nosniff\r\n" + extra + "Connection: close\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+    }
+
     private static void send(OutputStream out, int code, String type, byte[] body) throws IOException {
-        String reason = code == 200 ? "OK" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Error";
-        out.write(("HTTP/1.1 " + code + " " + reason + "\r\nContent-Type: " + type + "\r\nContent-Length: " + body.length
-                + "\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n").getBytes());
+        head(out, code, type, body.length, "Cache-Control: no-cache\r\n");
         out.write(body);
+        out.flush();
+    }
+
+    /** The live page: the PIN travels in its URL, so keep it out of Referer headers to other sites. */
+    private void sendPage(OutputStream out) throws IOException {
+        head(out, 200, "text/html; charset=utf-8", page.length, "Cache-Control: no-cache\r\nReferrer-Policy: same-origin\r\n");
+        out.write(page);
         out.flush();
     }
 
     private static void sendCached(OutputStream out, String type, byte[] body) throws IOException {
-        out.write(("HTTP/1.1 200 OK\r\nContent-Type: " + type + "\r\nContent-Length: " + body.length
-                + "\r\nCache-Control: max-age=86400\r\nConnection: close\r\n\r\n").getBytes());
+        head(out, 200, type, body.length, "Cache-Control: max-age=86400\r\n");
         out.write(body);
         out.flush();
     }
 
-    private static Map<String, String> query(String q) {
-        Map<String, String> m = new HashMap<>();
-        for (String kv : q.split("&")) {
-            if (kv.isEmpty()) continue;
-            int e = kv.indexOf('=');
-            try {
-                m.put(URLDecoder.decode(e < 0 ? kv : kv.substring(0, e), "UTF-8"),
-                        e < 0 ? "" : URLDecoder.decode(kv.substring(e + 1), "UTF-8"));
-            } catch (java.io.UnsupportedEncodingException ignored) { }
+    /** Streams a file that may still be growing: exactly the length it had when opened. */
+    private static void sendFile(OutputStream out, String type, java.io.File f) throws IOException {
+        try (java.io.FileInputStream fin = new java.io.FileInputStream(f)) {
+            long len = fin.getChannel().size();
+            head(out, 200, type, len, "Cache-Control: no-cache\r\n");
+            byte[] buf = new byte[16384];
+            long left = len;
+            while (left > 0) {
+                int n = fin.read(buf, 0, (int) Math.min(buf.length, left));
+                if (n < 0) break;   // shrank meanwhile: the client sees a short body and the close
+                out.write(buf, 0, n);
+                left -= n;
+            }
+            out.flush();
         }
-        return m;
     }
 }
