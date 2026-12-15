@@ -111,4 +111,15 @@
     <string name="set_humidity" formatted="false">Indoor relative humidity, %</string>
     <string name="set_building_help" formatted="false">Blue: below the dew point (condensation). Pink: surface humidity over 80% (mold risk, EN ISO 13788). fRsi needs at least 10 C between inside and outside, steady for hours.</string>
     <string name="set_elec_help">Severity after NETA MTS Table 100.18. Ambient air is the indoor air temperature above. Compare components under similar load.</string>
+    <string name="set_updates">Updates</string>
+    <string name="set_upd_check">Check for updates at start</string>
+    <string name="set_upd_beta">Beta updates</string>
+    <string name="upd_title">Update available</string>
+    <string name="upd_message">Version %1$s is out. Install it now?</string>
+    <string name="upd_update">Update</string>
+    <string name="upd_not_now">Not now</string>
+    <string name="upd_dont_ask">Don\'t ask again</string>
+    <string name="upd_off">Update check off: turn it back on in the settings</string>
+    <string name="upd_downloading">Downloading the update…</string>
+    <string name="upd_failed">Update not installed</string>
 </resources>

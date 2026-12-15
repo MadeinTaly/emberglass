@@ -111,4 +111,15 @@
     <string name="set_humidity" formatted="false">Umidità relativa interna, %</string>
     <string name="set_building_help" formatted="false">Blu: sotto il punto di rugiada (condensa). Rosa: umidità superficiale oltre l\'80% (rischio muffa, EN ISO 13788). fRsi richiede almeno 10 C tra interno ed esterno, stabili per ore.</string>
     <string name="set_elec_help">Gravità secondo NETA MTS Tabella 100.18. L\'aria ambiente è la temperatura dell\'aria interna indicata sopra. Confronta componenti con carico simile.</string>
+    <string name="set_updates">Aggiornamenti</string>
+    <string name="set_upd_check">Controlla aggiornamenti all\'avvio</string>
+    <string name="set_upd_beta">Aggiornamenti beta</string>
+    <string name="upd_title">Aggiornamento disponibile</string>
+    <string name="upd_message">È uscita la versione %1$s. Installarla ora?</string>
+    <string name="upd_update">Aggiorna</string>
+    <string name="upd_not_now">Non ora</string>
+    <string name="upd_dont_ask">Non chiedere più</string>
+    <string name="upd_off">Controllo aggiornamenti disattivato: riattivalo dalle impostazioni</string>
+    <string name="upd_downloading">Scarico l\'aggiornamento…</string>
+    <string name="upd_failed">Aggiornamento non installato</string>
 </resources>

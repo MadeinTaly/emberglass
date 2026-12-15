@@ -107,6 +107,7 @@ public class MainActivity extends Activity {
         Debug.ui = this::debugUi;
         ((android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE)).registerDisplayListener(rotation, ui);
         rotation.onDisplayChanged(android.view.Display.DEFAULT_DISPLAY);
+        Updater.check(this);
     }
 
     /**
@@ -932,6 +933,12 @@ public class MainActivity extends Activity {
         battery.setOnClickListener(v -> askBattery(true));
         list.addView(battery);
 
+        if (Updater.available(this)) {
+            section(list, tr(R.string.set_updates));
+            toggle(list, tr(R.string.set_upd_check), Updater.enabled(this), on -> { Updater.setEnabled(this, on); Updater.check(this); });
+            toggle(list, tr(R.string.set_upd_beta), Updater.beta(this), on -> { Updater.setBeta(this, on); Updater.check(this); });
+        }
+
         materials.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             public void onItemSelected(android.widget.AdapterView<?> a, View v, int pos, long id) {
                 if (pos > 0) ems.setText(String.valueOf(Pro.materialEmissivity(Pro.MATERIALS[pos - 1])));
@@ -984,6 +991,13 @@ public class MainActivity extends Activity {
     }
 
     private void toggle(LinearLayout parent, String label, String key, boolean value) {
+        toggle(parent, label, value, c -> {
+            trySet(key, c ? "1" : "0");
+            if (c && key.equals("backgroundStream")) { askNotifications(); askBattery(true); }   // runs a foreground service
+        });
+    }
+
+    private void toggle(LinearLayout parent, String label, boolean value, java.util.function.Consumer<Boolean> onChange) {
         android.widget.Switch sw = new android.widget.Switch(this);
         sw.setText(label);
         sw.setTextColor(INK);
@@ -993,10 +1007,7 @@ public class MainActivity extends Activity {
         sw.setThumbTintList(new android.content.res.ColorStateList(st, new int[]{EMBER, MUTED}));
         sw.setTrackTintList(new android.content.res.ColorStateList(st, new int[]{0x99f85200, RULE}));
         sw.setMinHeight(dp(48));
-        sw.setOnCheckedChangeListener((b, c) -> {
-            trySet(key, c ? "1" : "0");
-            if (c && key.equals("backgroundStream")) { askNotifications(); askBattery(true); }   // runs a foreground service
-        });
+        sw.setOnCheckedChangeListener((b, c) -> onChange.accept(c));
         parent.addView(sw);
     }
 

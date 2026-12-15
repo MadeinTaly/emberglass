@@ -24,3 +24,6 @@ if command -v python3 >/dev/null 2>&1; then python3 tools/egtiff.py info "$out/c
 # monitoring log helpers (MonitorCsv.java): CSV quoting, header/row column match, ISO 8601 times with offset
 javac -d "$out" app/src/app/emberglass/MonitorCsv.java test/MonitorCsvCheck.java
 java -cp "$out" app.emberglass.MonitorCsvCheck
+# updater release order (Semver.java): 1.10 after 1.9, a release after its betas
+javac -d "$out" app/src/app/emberglass/Semver.java test/SemverCheck.java
+java -cp "$out" app.emberglass.SemverCheck

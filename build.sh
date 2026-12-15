@@ -2,6 +2,7 @@
 # Builds emberglass.apk without Gradle: NDK clang for the native USB reader, javac + d8, aapt, zipalign, apksigner.
 #   SDK=<android sdk> ./build.sh      (default: $ANDROID_HOME, else the Android Studio default for this OS)
 #   ./build.sh --check  (or CHECK=1)  only compiles the Java sources (needs a platform + build-tools, no NDK)
+#   FDROID=1 ./build.sh               leaves the GitHub updater out of the manifest (F-Droid updates those installs)
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -11,7 +12,7 @@ CHECK=${CHECK:-0}
 for arg in "$@"; do
     case $arg in
         --check) CHECK=1 ;;
-        -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,5p' "$0"; exit 0 ;;
         *) die "unknown argument: $arg (try --help)" ;;
     esac
 done
@@ -65,8 +66,15 @@ command -v javac >/dev/null || die "javac not found on PATH (JDK 17+ needed)"
 
 rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/gen" "$OUT/apk/lib/arm64-v8a" "$OUT/apk/lib/armeabi-v7a"
 
+MANIFEST=app/AndroidManifest.xml
+if [ "${FDROID:-0}" = 1 ]; then
+    MANIFEST="$OUT/AndroidManifest.xml"
+    sed -e '/Update from the GitHub releases/d' -e '/REQUEST_INSTALL_PACKAGES/d' -e '/Updater\$Done/d' app/AndroidManifest.xml > "$MANIFEST"
+    echo "F-Droid build: updater excluded"
+fi
+
 # R.java for the app's own resources (icons)
-"$AAPT" package -f -m -J "$OUT/gen" -M app/AndroidManifest.xml -S app/res -I "$(win "$ANDROID_JAR")"
+"$AAPT" package -f -m -J "$OUT/gen" -M "$MANIFEST" -S app/res -I "$(win "$ANDROID_JAR")"
 
 # collect sources without word splitting (bash 3.2 on macOS has no mapfile)
 SOURCES=()
@@ -91,7 +99,7 @@ while IFS= read -r -d '' f; do CLASSES+=("$f"); done < <(find "$OUT/classes" -na
 java -cp "$(win "$BT/lib/d8.jar")" com.android.tools.r8.D8 --min-api 26 --lib "$(win "$ANDROID_JAR")" \
     --output "$OUT/apk" "${CLASSES[@]}"
 
-"$AAPT" package -f -M app/AndroidManifest.xml -S app/res -A app/assets -I "$(win "$ANDROID_JAR")" -F "$OUT/unsigned.apk"
+"$AAPT" package -f -M "$MANIFEST" -S app/res -A app/assets -I "$(win "$ANDROID_JAR")" -F "$OUT/unsigned.apk"
 (cd "$OUT/apk" && "$AAPT" add ../unsigned.apk classes.dex lib/arm64-v8a/libuvcraw.so lib/armeabi-v7a/libuvcraw.so >/dev/null)
 # DEV=1: development build with the /debug channel (never publish it)
 if [ "${DEV:-0}" = 1 ]; then
