@@ -96,14 +96,17 @@ final class Thermal {
     // building diagnostics: indoor air, its humidity, outdoor air
     volatile boolean buildingOn = false;
     volatile float airC = 20, rh = 50, outC = 0;
-    static final int CONDENSATION_COLOR = 0xff1f8bff, MOLD_COLOR = 0xffff4fd0;
-    volatile float dewC, moldC, fRsiMin = Float.NaN, fRsiReq = Float.NaN;
-    /** Share of the image (0..1) at or below the dew point and the mold limit. */
-    volatile float dewShare, moldShare;
+    static final int CONDENSATION_COLOR = 0xff1f8bff, MOLD_COLOR = 0xffff4fd0, WATCH_COLOR = 0xff14d9a5;
+    volatile float dewC, moldC, watchC, fRsiMin = Float.NaN, fRsiReq = Float.NaN;
+    /** Share of the image (0..1) at or below the dew point, the mold limit and the 70% limit. */
+    volatile float dewShare, moldShare, watchShare;
+    /** Surface RH at the coldest point and at the spot, and coldest point minus dew point; NaN until a frame is analysed. */
+    volatile float coldRh = Float.NaN, dewMargin = Float.NaN, spotRh = Float.NaN;
     volatile boolean envelopeValid;
 
     // electrical inspection: rise of each area over area 1 (similar component) or over ambient air
     volatile boolean elecOn = false, elecVsAmbient = false;
+    volatile float loadPct = 100;   // load of the component while measured, for the full-load estimate
 
     // rate-of-rise alarm on the scene max, C per minute (0 = off)
     volatile float rateAlarm = 0;
@@ -117,7 +120,7 @@ final class Thermal {
 
     /** Measurement regions in image pixels {x, y, w, h}; a 1x1 region is a point. */
     final java.util.List<int[]> regions = new java.util.concurrent.CopyOnWriteArrayList<>();
-    /** Per region {min, max, avg}, same order as regions. */
+    /** Per region {min, max, avg, fRsi, dT, severity, surface RH at min, dT at full load}, same order as regions. */
     volatile float[][] regionStats = new float[0][];
 
     void addRegion(int x, int y, int w, int h) {
@@ -310,13 +313,13 @@ final class Thermal {
                     if (v > rmx) rmx = v;
                     sum += v;
                 }
-            rs[ri++] = new float[]{rmn, rmx, (float) (sum / (r[2] * r[3])), Float.NaN, Float.NaN, -1};
+            rs[ri++] = new float[]{rmn, rmx, (float) (sum / (r[2] * r[3])), Float.NaN, Float.NaN, -1, Float.NaN, Float.NaN};
         }
+        int si = spotY * W + spotX;
+        spot = t[si] - ff[si];
         analyse(rs, mn, mx);
         regionStats = rs;
         center = t[(H / 2) * W + W / 2] - ff[(H / 2) * W + W / 2];
-        int si = spotY * W + spotX;
-        spot = t[si] - ff[si];
 
         // smoothed color range avoids flicker
         if (rangeLock) { lo = rangeLo; hi = Math.max(rangeHi, rangeLo + 0.5f); }
@@ -432,31 +435,45 @@ final class Thermal {
         eqReady = true;
     }
 
-    /** Building and electrical figures for the scene and each region (indexes 3 = fRsi, 4 = dT, 5 = severity). */
+    /** The limits that depend only on the air and the outdoor temperature and the humidity: valid without a frame. */
+    void updateAir() {
+        dewC = (float) Pro.dewPoint(airC, rh);
+        moldC = (float) Pro.moldLimit(airC, rh);
+        watchC = (float) Pro.watchLimit(airC, rh);
+        envelopeValid = Pro.envelopeValid(airC, outC);
+        fRsiReq = (float) Pro.fRsi(moldC, airC, outC);
+    }
+
+    /** Per-frame figures for the scene and each region (see regionStats). */
     private void analyse(float[][] rs, float mn, float mx) {
         if (buildingOn) {
-            dewC = (float) Pro.dewPoint(airC, rh);
-            moldC = (float) Pro.moldLimit(airC, rh);
-            envelopeValid = Pro.envelopeValid(airC, outC);
-            fRsiReq = (float) Pro.fRsi(moldC, airC, outC);
             fRsiMin = (float) Pro.fRsi(mn, airC, outC);
-            for (float[] r : rs) r[3] = (float) Pro.fRsi(r[0], airC, outC);   // coldest point of the area
-            int d = 0, m = 0;
-            float dc = dewC, mc = moldC;
+            coldRh = (float) Pro.surfaceRh(mn, airC, rh);
+            dewMargin = mn - dewC;
+            spotRh = (float) Pro.surfaceRh(spot, airC, rh);
+            for (float[] r : rs) {   // coldest point of the area
+                r[3] = (float) Pro.fRsi(r[0], airC, outC);
+                r[6] = (float) Pro.surfaceRh(r[0], airC, rh);
+            }
+            int d = 0, m = 0, w = 0;
+            float dc = dewC, mc = moldC, wc = watchC;
             for (int i = 0; i < t.length; i++) {
                 float v = t[i] - ff[i];
-                if (v <= mc) { m++; if (v <= dc) d++; }
+                if (v <= wc) { w++; if (v <= mc) { m++; if (v <= dc) d++; } }
             }
             dewShare = d / (float) t.length;
             moldShare = m / (float) t.length;
+            watchShare = w / (float) t.length;
         }
         if (elecOn) {
             float ref = elecVsAmbient ? airC : rs.length > 0 ? rs[0][1] : Float.NaN;
             for (int i = 0; i < rs.length; i++) {
                 if (!elecVsAmbient && i == 0) continue;   // area 1 is the reference
                 float dT = rs[i][1] - ref;
+                float full = (float) Pro.fullLoadRise(dT, loadPct);
                 rs[i][4] = dT;
-                rs[i][5] = Pro.severity(dT, elecVsAmbient);
+                rs[i][7] = full;
+                rs[i][5] = Pro.severity(full, elecVsAmbient);
             }
         }
     }
@@ -499,12 +516,13 @@ final class Thermal {
     private void renderComposite() {
         int[] lut = lut();
         boolean iso = alarmOn, bld = buildingOn;
-        float th = alarmC, dew = dewC, mold = moldC;
+        float th = alarmC, dew = dewC, mold = moldC, watch = watchC;
         for (int i = 0; i < px.length; i++) {
             float v = view[i];
             if (iso && v >= th) { px[i] = ALARM_COLOR; continue; }
             if (bld && v <= dew) { px[i] = CONDENSATION_COLOR; continue; }
             if (bld && v <= mold) { px[i] = MOLD_COLOR; continue; }
+            if (bld && v <= watch) { px[i] = WATCH_COLOR; continue; }
             int k = (int) index(v);
             px[i] = lut[k < 0 ? 0 : k > 255 ? 255 : k];
         }
@@ -535,10 +553,16 @@ final class Thermal {
         }
     }
 
-    String analysisLabel(float[] st) {
-        String a = "";
-        if (buildingOn && !Float.isNaN(st[3])) a += String.format(Locale.US, "  fRsi %.2f", st[3]);
-        if (elecOn && st[5] >= 0) a += "  ΔT " + delta(st[4]) + " " + Pro.SEVERITY[(int) st[5]];
+    /** Label of an area: the readings, then one line for each active analysis, so it fits the image. */
+    java.util.List<String> areaLabel(String readings, float[] st) {
+        java.util.List<String> a = new java.util.ArrayList<>();
+        a.add(readings);
+        if (buildingOn && !Float.isNaN(st[6]))
+            a.add(String.format(Locale.US, "RH %.0f%%", st[6]) + (Float.isNaN(st[3]) ? "" : String.format(Locale.US, "  fRsi %.2f", st[3])));
+        if (elecOn && st[5] >= 0) {
+            a.add("ΔT " + delta(st[4]) + (loadPct < 100 ? ", full load ~" + delta(st[7]) : ""));
+            a.add(Pro.SEVERITY[(int) st[5]]);
+        }
         return a;
     }
 
@@ -580,12 +604,17 @@ final class Thermal {
         regionsJson(b);
         b.append(",\"building\":{\"on\":").append(buildingOn);
         f(b, ",\"airC\":", airC, 1); f(b, ",\"rh\":", rh, 0); f(b, ",\"outC\":", outC, 1);
-        f(b, ",\"dewC\":", dewC, 2); f(b, ",\"moldC\":", moldC, 2);
+        f(b, ",\"dewC\":", dewC, 2); f(b, ",\"moldC\":", moldC, 2); f(b, ",\"watchC\":", watchC, 2);
         b.append(",\"fRsiMin\":"); Fmt.fixedOrNull(b, fRsiMin, 3);
         b.append(",\"fRsiReq\":"); Fmt.fixedOrNull(b, fRsiReq, 3);
         b.append(",\"valid\":").append(envelopeValid);
-        f(b, ",\"dewShare\":", dewShare, 4); f(b, ",\"moldShare\":", moldShare, 4);
-        b.append("},\"electrical\":{\"on\":").append(elecOn).append(",\"vsAmbient\":").append(elecVsAmbient).append('}');
+        f(b, ",\"dewShare\":", dewShare, 4); f(b, ",\"moldShare\":", moldShare, 4); f(b, ",\"watchShare\":", watchShare, 4);
+        b.append(",\"coldRh\":"); Fmt.fixedOrNull(b, coldRh, 1);
+        b.append(",\"dewMargin\":"); Fmt.fixedOrNull(b, dewMargin, 2);
+        b.append(",\"spotRh\":"); Fmt.fixedOrNull(b, spotRh, 1);
+        b.append("},\"electrical\":{\"on\":").append(elecOn).append(",\"vsAmbient\":").append(elecVsAmbient);
+        f(b, ",\"load\":", loadPct, 1);
+        b.append('}');
         f(b, ",\"rate\":", rate, 2); f(b, ",\"rateAlarm\":", rateAlarm, 1);
         return b.append(",\"rateHigh\":").append(rateHigh);
     }
@@ -603,8 +632,9 @@ final class Thermal {
             if (st != null) {
                 f(b, ",\"min\":", st[0], 2); f(b, ",\"max\":", st[1], 2); f(b, ",\"avg\":", st[2], 2);
                 if (!Float.isNaN(st[3])) f(b, ",\"fRsi\":", st[3], 3);
+                if (!Float.isNaN(st[6])) f(b, ",\"rh\":", st[6], 1);
                 if (st[5] >= 0) {
-                    f(b, ",\"dT\":", st[4], 2);
+                    f(b, ",\"dT\":", st[4], 2); f(b, ",\"dTload\":", st[7], 2);
                     b.append(",\"severity\":").append((int) st[5]).append(",\"severityText\":\"").append(Pro.SEVERITY[(int) st[5]]).append('"');
                 }
             }

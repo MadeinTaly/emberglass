@@ -92,6 +92,7 @@ final class Engine implements Web.Commands {
     private void start() {
         Debug.init(ctx);
         loadSettings();
+        th.updateAir();
         IntentFilter f = new IntentFilter(ACTION_PERMISSION);
         f.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         f.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
@@ -454,7 +455,7 @@ final class Engine implements Web.Commands {
     static final String[] SETTINGS = {"palette", "denoise", "rot0", "rot1", "rot2", "rot3", "mirror", "equalize", "markMax", "markMin", "markCenter", "markSpot",
             "scaleBar", "fahrenheit", "alarmOn", "alarmC", "rangeLock", "rangeLo", "rangeHi", "keepScreenOn",
             "remoteControl", "webPin", "emissivity", "reflectedC", "ambientC", "distanceM", "logInterval", "snapshotMin",
-            "buildingOn", "airC", "rh", "outC", "elecOn", "elecRef", "rateAlarm", "backgroundStream", "recordRaw"};
+            "buildingOn", "airC", "rh", "outC", "elecOn", "elecRef", "load", "rateAlarm", "backgroundStream", "recordRaw"};
 
     private void loadSettings() {
         prefs = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE);
@@ -523,17 +524,23 @@ final class Engine implements Web.Commands {
                 break;
             case "emissivity": corrEmissivity = range(v, 0.01f, 1f); corrSet = true; pushCorrections(); break;
             case "reflectedC": corrReflectedC = range(v, -40f, 600f); corrSet = true; pushCorrections(); break;
-            case "ambientC": corrAmbientC = range(v, -40f, 600f); corrSet = true; pushCorrections(); break;
+            case "ambientC": case "airC":   // one value: camera correction and building air
+                th.airC = corrAmbientC = temp(v);
+                th.updateAir();
+                if (k.equals("ambientC")) corrSet = true;   // airC alone must not push default emissivity/reflected values
+                pushCorrections();
+                if (persist && k.equals("ambientC")) save("airC", v);   // not the reverse: a saved ambientC sets corrSet at the next start
+                break;
             case "distanceM": corrDistanceM = range(v, 0f, 200f); corrSet = true; pushCorrections(); break;
             case "buildingOn": th.buildingOn = on(v); break;
-            case "airC": th.airC = temp(v); break;
-            case "rh": th.rh = range(v, 1f, 100f); break;
-            case "outC": th.outC = temp(v); break;
+            case "rh": th.rh = range(v, 1f, 100f); th.updateAir(); break;
+            case "outC": th.outC = temp(v); th.updateAir(); break;
             case "elecOn": th.elecOn = on(v); break;
             case "elecRef":
                 if (!"area1".equals(v) && !"ambient".equals(v)) throw new IllegalArgumentException("elecRef: area1 or ambient");
                 th.elecVsAmbient = "ambient".equals(v);
                 break;
+            case "load": th.loadPct = range(v, 10f, 100f); break;
             case "rateAlarm": th.rateAlarm = range(v, 0f, 100f); break;
             case "material": {   // shortcut: sets the emissivity from the materials table
                 String m = null;

@@ -32,6 +32,17 @@ public class ProCheck {
         near("mold round trip", 0.8 * Pro.es(Pro.moldLimit(23, 40)), 0.40 * Pro.es(23), 1e-9);
         near("dew below 0", Pro.dewPoint(5, 50), -4.6, 0.1);
         if (!(Pro.moldLimit(20, 90) > 20)) throw new AssertionError("above 80 % RH even air-temperature surfaces exceed 80 %");
+        // surface RH: the air's own RH at air temperature, 100 at the dew point, 80 at the mold limit, 70 at the watch limit
+        near("surfaceRh at air temp", Pro.surfaceRh(20, 20, 55), 55, 1e-9);
+        near("surfaceRh at dew", Pro.surfaceRh(Pro.dewPoint(20, 50), 20, 50), 100, 1e-6);
+        near("surfaceRh at mold limit", Pro.surfaceRh(Pro.moldLimit(20, 50), 20, 50), 80, 1e-6);
+        if (!(Pro.surfaceRh(5, 20, 50) > 100)) throw new AssertionError("surfaceRh is not clamped");
+        if (!(Pro.watchLimit(20, 50) > Pro.moldLimit(20, 50))) throw new AssertionError("watch limit is warmer than the mold limit");
+        near("surfaceRh at watch limit", Pro.surfaceRh(Pro.watchLimit(20, 50), 20, 50), 70, 1e-6);
+        // load: unchanged at 100 %, 50 % -> 2^1.6 = 3.03, linear in dT (negative too)
+        near("load 100", Pro.fullLoadRise(12, 100), 12, 1e-12);
+        near("load 50", Pro.fullLoadRise(10, 50), 30.3, 0.05);
+        near("load negative", Pro.fullLoadRise(-10, 50), -30.3, 0.05);
         // fRsi is undefined (NaN, not Infinity) without an inside-outside difference
         if (!Double.isNaN(Pro.fRsi(15, 20, 20))) throw new AssertionError("fRsi with Ti == Te must be NaN");
         near("fRsi at outside temp", Pro.fRsi(0, 20, 0), 0, 1e-12);

@@ -49,7 +49,7 @@ final class Overlay {
                 cv.drawCircle(cx, cy, sz(9), paint);
                 paint.setStyle(Paint.Style.FILL);
                 paint.setTextSize(sz(22));
-                pill(cv, n + "  " + th.fmt(st[1]) + th.analysisLabel(st), cx + sz(14), cy - sz(14), Color.WHITE, right);
+                pills(cv, th.areaLabel(n + "  " + th.fmt(st[1]), st), cx + sz(14), cy, cy, right);
             } else {
                 float[] a = th.toDisplay(r[0], r[1]), z = th.toDisplay(r[0] + r[2], r[1] + r[3]);
                 float l = ox + Math.min(a[0], z[0]) * k, t = oy + Math.min(a[1], z[1]) * k;
@@ -57,8 +57,7 @@ final class Overlay {
                 cv.drawRect(l, t, rr, b, paint);
                 paint.setStyle(Paint.Style.FILL);
                 paint.setTextSize(sz(22));
-                pill(cv, n + "  max " + th.fmt(st[1]) + "  avg " + th.fmt(st[2]) + th.analysisLabel(st),
-                        l + sz(2), t - oy > sz(34) ? t - sz(8) : b + sz(28), Color.WHITE, right);
+                pills(cv, th.areaLabel(n + "  max " + th.fmt(st[1]) + "  avg " + th.fmt(st[2]), st), l + sz(2), t, b, right);
             }
         }
         String foot = (th.alarm ? (th.rateHigh ? "RISING " + String.format(Locale.US, "%.1f/min  ", th.rate) : "ALARM  ") : "")
@@ -67,9 +66,29 @@ final class Overlay {
         if (footer) pill(cv, foot, ox + sz(10), oy + outH * k - sz(14), th.alarm ? Thermal.ALARM_COLOR : Color.WHITE, right);
         if (th.buildingOn) {
             paint.setTextSize(sz(22));
-            pill(cv, String.format(Locale.US, "condensation <= %s: %.1f%%", th.fmt(th.dewC), th.dewShare * 100), ox + sz(10), oy + sz(30), Thermal.CONDENSATION_COLOR, right);
-            pill(cv, String.format(Locale.US, "mold risk <= %s: %.1f%%", th.fmt(th.moldC), th.moldShare * 100), ox + sz(10), oy + sz(62), Thermal.MOLD_COLOR, right);
+            float y = oy + sz(30);
+            if (th.dewShare > 0) {
+                pill(cv, String.format(Locale.US, "condensation <= %s: %.1f%%", th.fmt(th.dewC), th.dewShare * 100), ox + sz(10), y, Thermal.CONDENSATION_COLOR, right);
+                y += sz(32);
+            }
+            if (th.moldShare > 0) {
+                pill(cv, String.format(Locale.US, "mold risk <= %s: %.1f%%", th.fmt(th.moldC), th.moldShare * 100), ox + sz(10), y, Thermal.MOLD_COLOR, right);
+                y += sz(32);
+            }
+            if (th.watchShare > 0) {
+                pill(cv, String.format(Locale.US, "humid surface (70%%) <= %s: %.1f%%", th.fmt(th.watchC), th.watchShare * 100), ox + sz(10), y, Thermal.WATCH_COLOR, right);
+                y += sz(32);
+            }
+            if (y == oy + sz(30) && !Float.isNaN(th.dewMargin))
+                pill(cv, "no risk: coldest point " + th.delta(th.dewMargin) + " above dew point", ox + sz(10), y, Color.WHITE, right);
         }
+    }
+
+    /** Lines of text above top, or below bottom when there is no room. */
+    private void pills(Canvas cv, java.util.List<String> lines, float x, float top, float bottom, float right) {
+        float step = sz(32), rest = (lines.size() - 1) * step;
+        float y = top - oy > rest + sz(34) ? top - sz(8) - rest : Math.min(bottom + sz(28), oy + outH * k - sz(14) - rest);
+        for (String l : lines) { pill(cv, l, x, y, Color.WHITE, right); y += step; }
     }
 
     /** Text on a dark rounded backing, kept inside the image; readable over any palette color. */

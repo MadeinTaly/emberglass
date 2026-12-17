@@ -2,12 +2,15 @@
 
 User-visible changes. Versions match the releases on GitHub.
 
-## Unreleased
+## 0.7.0 (2026-12-17)
 
 ### Added
 - **Updates from GitHub.** At start the app checks the GitHub releases (at most every 6 hours) and offers a newer version; Android still asks to confirm the install. "Don't ask again" with Update installs future versions without asking; with Not now it turns the check off. Both switches, and beta updates, are in Settings › Updates. Not on F-Droid installs, and left out of builds made with `FDROID=1`.
+- **Pro tab.** Ambient air, humidity, outdoor air, load and the electrical reference are set directly in the tab, which also says what is missing (for example, no areas drawn). New figures: surface humidity at the coldest point, the spot and each area, and the margin over the dew point. Surfaces over 70% humidity are shown in green, before the mold limit at 80%.
+- **Electrical load.** With the load in percent, the ΔT at full load is estimated and sets the severity.
 
 ### Changed
+- **One ambient temperature.** The camera correction and the air used for the dew point were two separate settings, so changing the ambient temperature left the dew point where it was. They are now one value (`airC`, with `ambientC` as an alias).
 - **Monitoring CSV format.** Timestamps are now ISO 8601 with the UTC offset (`2026-12-12T15:04:05+01:00`; before: `2026-12-12T15:04:05`, local time without offset). The header gains `rate_C_per_min`, `fRsi_min` and `dew_C`, which were already in the data rows: the header and the rows now line up. The event text is quoted per RFC 4180 and the file is UTF-8. Scripts that parse older logs need updating.
 - **Photos, videos and snapshots fail with "no image yet"** when no fresh frame arrives (camera unplugged or stalled), instead of silently saving the last picture.
 - **The app follows the system language**: Italian is available, English is the default.

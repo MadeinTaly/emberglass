@@ -41,7 +41,7 @@
   --redhot-1: #222222; --redhot-2: #777777; --redhot-3: #cccccc; --redhot-4: #e01414;
   /* trend series: validated categorical palette (dataviz reference, dark), fixed order */
   --series-1: #d95926; --series-2: #3987e5; --series-3: #199e70; --series-4: #c98500;
-  --overlay-dew: #1f8bff; --overlay-mold: #ff4fd0;
+  --overlay-dew: #1f8bff; --overlay-mold: #ff4fd0; --overlay-watch: #14d9a5;
   --series-5: #d55181; --series-6: #0ca30c; --series-7: #9085e9; --series-8: #e66767;
 }
 @media (max-width: 40rem) { :root { --gutter: 16px; --gap-columns: 16px; --text-figure: 2.5rem; } }
@@ -212,9 +212,10 @@ h1, h2 { margin: 0; overflow-wrap: break-word; min-width: 0; text-wrap: balance;
 .results span { color: var(--color-muted); font-weight: 700; }
 .verdict { margin-top: var(--space-sm); font-weight: 900; }
 .verdict[data-level="ok"] { color: var(--color-accent-2); }
+.verdict[data-level="watch"] { color: var(--color-accent); }
 .verdict[data-level="risk"] { color: var(--color-error); }
 .chip { display: inline-block; width: 12px; height: 12px; margin-right: var(--space-2xs); vertical-align: -1px; }
-.chip-dew { background: var(--overlay-dew); } .chip-mold { background: var(--overlay-mold); }
+.chip-dew { background: var(--overlay-dew); } .chip-mold { background: var(--overlay-mold); } .chip-watch { background: var(--overlay-watch); }
 .sev-1 { color: var(--color-ink-2); } .sev-2 { color: var(--color-accent-2); } .sev-3 { color: var(--color-accent); } .sev-4 { color: var(--color-error); font-weight: 900; }
 .inputs { display: flex; flex-wrap: wrap; gap: var(--space-md); align-items: end; margin-top: var(--space-sm); }
 .inputs label { display: grid; gap: var(--space-2xs); font-size: var(--text-sm); font-weight: 700; color: var(--color-muted); white-space: nowrap; }
@@ -382,7 +383,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
       </div>
       <p class="hint">Draw areas, then drag on the image for a box or click for a point. Up to six.</p>
       <table class="regions" id="regions" hidden>
-        <thead><tr><th>Area</th><th>Min</th><th>Max</th><th>Average</th><th class="col-b">fRsi</th><th class="col-e">ΔT, severity</th></tr></thead>
+        <thead><tr><th>Area</th><th>Min</th><th>Max</th><th>Average</th><th class="col-b">fRsi, surface RH</th><th class="col-e">ΔT, severity</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
@@ -392,7 +393,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
       <h2>Building diagnostics</h2>
       <label class="toggle"><input type="checkbox" data-set="buildingOn"> Condensation and mold risk, fRsi</label>
       <div class="inputs">
-        <label>Indoor air, <span class="unit">°C</span> <input id="airC" type="number" step="0.1" inputmode="decimal"></label>
+        <label>Ambient air (indoor), <span class="unit">°C</span> <input id="airC" type="number" step="0.1" inputmode="decimal"></label>
         <label>Indoor RH, % <input id="rh" type="number" min="1" max="100" step="1" inputmode="numeric"></label>
         <label>Outdoor air, <span class="unit">°C</span> <input id="outC" type="number" step="0.1" inputmode="decimal"></label>
         <button class="press press--ghost" id="buildingSet">Set</button>
@@ -400,11 +401,16 @@ body { display: flex; flex-direction: column; overflow: hidden; }
       <div class="results" id="buildingResults" hidden>
         <div><span><i class="chip chip-dew"></i>Dew point</span><b id="dew">--</b></div>
         <div><span><i class="chip chip-mold"></i>Mold limit</span><b id="mold">--</b></div>
-        <div><span>fRsi, coldest point</span><b id="fRsiMin">--</b></div>
+        <div><span><i class="chip chip-watch"></i>70% limit</span><b id="watch">--</b></div>
         <div><span>fRsi needed</span><b id="fRsiReq">--</b></div>
+        <div data-live hidden><span>Coldest point, surface RH</span><b id="coldRh">--</b></div>
+        <div data-live hidden><span>Margin above dew point</span><b id="dewMargin">--</b></div>
+        <div data-live hidden><span>Surface RH at the spot</span><b id="spotRh">--</b></div>
+        <div data-live hidden><span>Image at risk</span><b id="riskShare">--</b></div>
+        <div data-live hidden><span>fRsi, coldest point</span><b id="fRsiMin">--</b></div>
       </div>
       <p class="verdict" id="verdict" hidden></p>
-      <p class="hint">Blue pixels are below the dew point, pink ones over 80% surface humidity (EN ISO 13788). fRsi needs at least 10 °C between inside and outside, steady for hours.</p>
+      <p class="hint">Blue pixels: condensation, below the dew point. Pink: mold risk, over 80% surface humidity (EN ISO 13788). Green: watch, over 70%. They only show when a surface is cold enough, which indoors is rare. fRsi needs at least <span id="d10">10</span> <span class="unit">°C</span> between inside and outside, steady for hours.</p>
     </div>
     <div class="group">
       <h2>Electrical inspection</h2>
@@ -414,9 +420,11 @@ body { display: flex; flex-direction: column; overflow: hidden; }
           <select id="elecRef"><option value="area1">area 1, similar part</option><option value="ambient">ambient air</option></select>
         </label>
         <label>Rate alarm, <span class="unit">°C</span>/min <input id="rateAlarm" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
+        <label>Load, % <input id="load" type="number" min="10" max="100" step="5" inputmode="numeric"></label>
         <button class="press press--ghost" id="rateSet">Set</button>
       </div>
-      <p class="hint">Severity after NETA MTS Table 100.18. Ambient air is the indoor air temperature above. <span id="rateNow"></span></p>
+      <p class="hint" id="elecStatus" hidden></p>
+      <p class="hint">Severity after NETA MTS Table 100.18. The full-load figure is an estimate, unreliable under 40% load. Ambient air is the field above. <span id="rateNow"></span></p>
     </div>
     <div class="group">
       <h2><label for="ems">Emissivity</label></h2>
@@ -512,6 +520,8 @@ const fix1 = x => { const t = x.toFixed(1); return t === '-0.0' ? '0.0' : t; };
 const f = v => num(v) ? fix1(unitF ? v * 9 / 5 + 32 : v) : '--';
 const fd = d => num(d) ? fix1(unitF ? d * 9 / 5 : d) : '--';   // a temperature difference
 const unit = () => unitF ? ' °F' : ' °C';
+const pct = v => num(v) ? (v * 100).toFixed(1) + '%' : '--';
+const rhp = v => num(v) ? Math.round(v) + '%' : '--';
 // a number input the user is not editing shows the phone's value
 const setInput = (id, v) => { const n = $(id); if (document.activeElement !== n) n.value = v === null || v === undefined || v === '--' ? '' : v; };
 // Java's String.format writes NaN and Infinity, which JSON does not allow: read them as null
@@ -568,11 +578,20 @@ $('monitorSave').onclick = e => {
   if ($('snapshotMin').value !== '') cmd('set&v=snapshotMin:' + Math.round(+$('snapshotMin').value), e.currentTarget);
 };
 $('material').onchange = e => { if (e.target.value) { $('ems').value = e.target.value.split(' ').pop(); cmd('emissivity&v=' + enc($('ems').value), e.target); } };
+// these fields apply on change; the same value is not sent twice in a row (blur, then the Set button)
+const wire = { airC: v => toC(v).toFixed(2), rh: v => v, outC: v => toC(v).toFixed(2), load: v => v };
+const sentAt = {};
+const putSet = (id, btn) => {
+  if ($(id).value === '' || !valid(id)) return;
+  const q = 'set&v=' + id + ':' + wire[id](+$(id).value);
+  if (sentAt[id] && sentAt[id].q === q && Date.now() - sentAt[id].t < 1500) return;
+  sentAt[id] = { q, t: Date.now() };
+  cmd(q, btn);
+};
+for (const id of Object.keys(wire)) $(id).onchange = e => putSet(id, e.target);
 $('buildingSet').onclick = e => {
   for (const k of ['airC', 'rh', 'outC']) if ($(k).value !== '' && !valid(k)) return $(k).reportValidity();
-  if ($('airC').value) cmd('set&v=airC:' + toC(+$('airC').value).toFixed(2), e.currentTarget);
-  if ($('rh').value) cmd('set&v=rh:' + +$('rh').value, e.currentTarget);
-  if ($('outC').value) cmd('set&v=outC:' + toC(+$('outC').value).toFixed(2), e.currentTarget);
+  for (const k of ['airC', 'rh', 'outC']) putSet(k, e.currentTarget);
 };
 $('elecRef').onchange = e => cmd('set&v=elecRef:' + enc(e.target.value), e.target);
 // a rate is a difference: C/min -> F/min is x 9/5 with no offset
@@ -585,6 +604,7 @@ $('emsSet').onclick = e => { if (valid('ems')) cmd('emissivity&v=' + enc(+$('ems
 for (const [i, b] of Object.entries({ ems: 'emsSet', alarmC: 'alarmSet', airC: 'buildingSet', rh: 'buildingSet', outC: 'buildingSet',
   rateAlarm: 'rateSet', logInterval: 'monitorSave', snapshotMin: 'monitorSave' }))
   $(i).addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $(b).click(); } });
+$('load').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (valid('load')) putSet('load', e.target); else $('load').reportValidity(); } });
 
 // --- taps and boxes on the image --------------------------------------------------------
 let imgW = 256, imgH = 192;   // the displayed image, rotated like on the phone
@@ -687,8 +707,8 @@ function render(s) {
   document.querySelectorAll('.col-e').forEach(c => c.hidden = !E.on);
   const rows = regions.map((r, i) => {
     const cells = [String(i + 1), f(r.min), f(r.max), f(r.avg)];
-    cells.push(num(r.fRsi) ? r.fRsi.toFixed(2) + (num(B.fRsiReq) && r.fRsi < B.fRsiReq ? ' risk' : '') : '--');
-    cells.push(r.severity !== undefined && r.severity !== null ? fd(r.dT) + ', ' + (r.severityText || '') : E.on && !E.vsAmbient && i === 0 ? 'reference' : '--');
+    cells.push((num(r.fRsi) ? r.fRsi.toFixed(2) + (num(B.fRsiReq) && r.fRsi < B.fRsiReq ? ' risk' : '') : '--') + (num(r.rh) ? ', ' + rhp(r.rh) : ''));
+    cells.push(r.severity !== undefined && r.severity !== null ? fd(r.dT) + (E.load < 100 && num(r.dTload) ? ' (' + fd(r.dTload) + ' at full load)' : '') + ', ' + (r.severityText || '') : E.on && !E.vsAmbient && i === 0 ? 'reference' : '--');
     return { cells, sev: r.severity !== undefined && r.severity !== null ? 'sev-' + r.severity : '' };
   });
   // rebuild the table only when something changed, so a screen reader keeps its place
@@ -709,24 +729,42 @@ function render(s) {
   }
   setInput('airC', f(B.airC)); setInput('outC', f(B.outC));
   setInput('rh', num(B.rh) ? B.rh : '');
+  setInput('load', num(E.load) ? E.load : '');
+  const elecMsg = !E.on ? '' : !regions.length ? 'No areas yet: draw areas in the Measure tab.'
+    : !E.vsAmbient && regions.length < 2 ? 'Area 1 is the reference: draw a second area to measure.'
+    : E.vsAmbient && !num(B.airC) ? 'Ambient air is missing: set it in the field above.' : '';
+  setText($('elecStatus'), elecMsg); $('elecStatus').hidden = !elecMsg;
   if (document.activeElement !== $('elecRef')) $('elecRef').value = E.vsAmbient ? 'ambient' : 'area1';
   setInput('rateAlarm', fd(s.rateAlarm));
   const corr = s.corrections || {};
   if (num(corr.emissivity)) setInput('ems', corr.emissivity.toFixed(2));
   setText($('rateNow'), s.rateAlarm > 0 && num(s.rate) ? 'Max now rising ' + fd(s.rate) + unit() + ' per minute.' : '');
   const live = !s.warming && s.frames > 0;
-  $('buildingResults').hidden = !(B.on && live);
+  $('buildingResults').hidden = !B.on;
+  document.querySelectorAll('#buildingResults [data-live]').forEach(d => d.hidden = !live);
   $('verdict').hidden = !(B.on && live);
-  if (B.on && live) {
+  setText($('d10'), unitF ? 18 : 10);
+  if (B.on) {
     setText($('dew'), f(B.dewC) + unit());
     setText($('mold'), f(B.moldC) + unit());
-    setText($('fRsiMin'), num(B.fRsiMin) ? B.fRsiMin.toFixed(2) : '--');
+    setText($('watch'), f(B.watchC) + unit());
     setText($('fRsiReq'), num(B.fRsiReq) ? B.fRsiReq.toFixed(2) : '--');
+  }
+  if (B.on && live) {
+    setText($('coldRh'), rhp(B.coldRh));
+    setText($('dewMargin'), fd(B.dewMargin) + unit());
+    setText($('spotRh'), rhp(B.spotRh));
+    setText($('riskShare'), pct(B.watchShare));
+    setText($('fRsiMin'), num(B.fRsiMin) ? B.fRsiMin.toFixed(2) : '--');
     const risk = num(B.fRsiMin) && num(B.fRsiReq) && B.fRsiMin < B.fRsiReq;
-    $('verdict').dataset.level = risk ? 'risk' : 'ok';
-    setText($('verdict'), (risk ? 'Mold risk: the coldest point is below the required fRsi.'
-      : num(B.fRsiMin) ? 'No mold risk at the coldest point.' : 'No fRsi yet: set the indoor and outdoor air.')
-      + (B.valid ? '' : ' Inside-outside difference under 10 °C: not reliable.'));
+    const [level, head] = B.dewShare > 0 ? ['risk', 'Condensation: ' + pct(B.dewShare) + ' of the image is below the dew point.']
+      : B.moldShare > 0 ? ['risk', 'Mold risk: ' + pct(B.moldShare) + ' of the image is over 80% surface humidity.']
+      : B.watchShare > 0 ? ['watch', 'Watch: ' + pct(B.watchShare) + ' of the image is over 70% surface humidity.']
+      : ['ok', 'No condensation or mold risk in the image.'];
+    $('verdict').dataset.level = level === 'ok' && risk ? 'risk' : level;
+    setText($('verdict'), head + (risk ? ' The coldest point is below the required fRsi.'
+      : num(B.fRsiMin) ? ' The coldest point meets the required fRsi.' : ' No fRsi yet: set the ambient and outdoor air.')
+      + (B.valid ? '' : ' Inside-outside difference under ' + (unitF ? 18 : 10) + unit() + ': not reliable.'));
   }
   const rec = s.recording || {}, secs = Math.max(0, rec.seconds | 0);
   setText($('recBtn'), rec.on ? 'Stop ' + Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0') : 'Record');
@@ -891,8 +929,8 @@ void main() { gl_Position = vec4(aPos, 0.0, 1.0); uv = aUv; }`;
   const FS = `#version 300 es
 precision highp float;
 uniform highp sampler2D uVals; uniform highp sampler2D uCurve; uniform sampler2D uLut;
-uniform float uLo, uHi, uAlarm, uDew, uMold; uniform int uEq, uIso, uBld;
-uniform vec3 uAlarmC, uDewC, uMoldC;
+uniform float uLo, uHi, uAlarm, uDew, uMold, uWatch; uniform int uEq, uIso, uBld;
+uniform vec3 uAlarmC, uDewC, uMoldC, uWatchC;
 in vec2 uv; out vec4 o;
 float val(ivec2 p) { return texelFetch(uVals, clamp(p, ivec2(0), ivec2(255, 191)), 0).r; }
 vec4 cr(float t) { float t2 = t * t, t3 = t2 * t;
@@ -909,13 +947,14 @@ void main() {
   if (uIso == 1 && v >= uAlarm) { o = vec4(uAlarmC, 1.0); return; }
   if (uBld == 1 && v <= uDew) { o = vec4(uDewC, 1.0); return; }
   if (uBld == 1 && v <= uMold) { o = vec4(uMoldC, 1.0); return; }
+  if (uBld == 1 && v <= uWatch) { o = vec4(uWatchC, 1.0); return; }
   float f = clamp((v - uLo) / max(uHi - uLo, 0.5), 0.0, 1.0), idx = f;
   if (uEq == 1) { float x = f * 512.0 - 0.5; float x0 = clamp(floor(x), 0.0, 511.0);
     float a = texelFetch(uCurve, ivec2(int(x0), 0), 0).r, b = texelFetch(uCurve, ivec2(int(min(x0 + 1.0, 511.0)), 0), 0).r;
     idx = mix(a, b, clamp(x - x0, 0.0, 1.0)) / 255.0; }
   o = texture(uLut, vec2((idx * 255.0 + 0.5) / 256.0, 0.5));
 }`;
-  const UNIFORMS = ['uVals', 'uCurve', 'uLut', 'uLo', 'uHi', 'uEq', 'uIso', 'uAlarm', 'uBld', 'uDew', 'uMold', 'uAlarmC', 'uDewC', 'uMoldC'];
+  const UNIFORMS = ['uVals', 'uCurve', 'uLut', 'uLo', 'uHi', 'uEq', 'uIso', 'uAlarm', 'uBld', 'uDew', 'uMold', 'uWatch', 'uAlarmC', 'uDewC', 'uMoldC', 'uWatchC'];
   let R = null;   // GPU objects; rebuilt after the context is lost and restored
   function init() {
     const sh = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x);
@@ -968,7 +1007,8 @@ void main() {
     gl.uniform1f(U.uLo, fl(s.viewLo)); gl.uniform1f(U.uHi, fl(s.viewHi)); gl.uniform1i(U.uEq, s.viewEq ? 1 : 0);
     gl.uniform1i(U.uIso, set.alarmOn && num(set.alarmC) ? 1 : 0); gl.uniform1f(U.uAlarm, fl(set.alarmC));
     gl.uniform1i(U.uBld, B.on && num(B.dewC) && num(B.moldC) ? 1 : 0); gl.uniform1f(U.uDew, fl(B.dewC)); gl.uniform1f(U.uMold, fl(B.moldC));
-    gl.uniform3fv(U.uAlarmC, rgb(0xd5e51b)); gl.uniform3fv(U.uDewC, rgb(0x1f8bff)); gl.uniform3fv(U.uMoldC, rgb(0xff4fd0));
+    gl.uniform1f(U.uWatch, num(B.watchC) ? B.watchC : -1e9);   // no watchC (older phone app): the band never matches
+    gl.uniform3fv(U.uAlarmC, rgb(0xd5e51b)); gl.uniform3fv(U.uDewC, rgb(0x1f8bff)); gl.uniform3fv(U.uMoldC, rgb(0xff4fd0)); gl.uniform3fv(U.uWatchC, rgb(0x14d9a5));
     const ow = s.outW, oh = s.outH, q = [];
     for (const [px, py, dx, dy] of [[-1, -1, 0, oh], [1, -1, ow, oh], [-1, 1, 0, 0], [1, 1, ow, 0]]) {
       const [sx, sy] = toSensor(s, dx, dy); q.push(px, py, sx / 256, sy / 192);
@@ -1019,9 +1059,11 @@ void main() {
     });
     if (s.alarm) pill(s.rateHigh ? 'Rising ' + fd(s.rate) + unit() + '/min' : 'Alarm', z(10), ov.height - z(14), '#d5e51b');   // max/min are in the readings
     if (B.on) {
-      const pct = v => num(v) ? (v * 100).toFixed(1) + '%' : '--';
-      pill('condensation <= ' + f(B.dewC) + unit() + ': ' + pct(B.dewShare), z(10), z(30), '#1f8bff');
-      pill('mold risk <= ' + f(B.moldC) + unit() + ': ' + pct(B.moldShare), z(10), z(62), '#ff4fd0');
+      let n = 0;
+      for (const [share, text, color] of [[B.dewShare, 'condensation <= ' + f(B.dewC), '#1f8bff'], [B.moldShare, 'mold risk <= ' + f(B.moldC), '#ff4fd0'],
+        [B.watchShare, 'humid surface (70%) <= ' + f(B.watchC), '#14d9a5']])
+        if (share > 0) pill(text + unit() + ': ' + pct(share), z(10), z(30 + 32 * n++), color);
+      if (!n) pill('no risk' + (num(B.dewMargin) ? ': coldest point ' + fd(B.dewMargin) + unit() + ' above dew point' : ''), z(10), z(30), '#fff');
     }
   }
 

@@ -40,19 +40,22 @@ Other Tiny1-C based cameras with a `256x384` YUYV stream will probably work too.
 **Measuring**
 - Max, min, center and a tap-to-measure spot.
 - Up to six measurement areas (boxes or points), each with min, max and average.
-- Corrections sent to the camera: emissivity (with a materials table), reflected and ambient temperature, distance.
+- Corrections sent to the camera: emissivity (with a materials table), reflected temperature, ambient air (the one set for the building diagnostics) and distance.
 - Two ranges: −15…150 °C at high gain, or 50…550 °C at low gain for hot objects. Switching recalibrates the camera for a few seconds.
 - Shutter FFC, software flat-field (32 frames of a uniform wall) and temporal denoise (levels 0–3).
 - The camera's own start-up calibration is detected and shown as warming up, never as wrong temperatures.
 
 **Building diagnostics**
-- Pixels at or below the dew point are shown in blue (condensation). Pixels where the surface humidity would exceed 80% are shown in pink (mold risk, EN ISO 13788). The share of the image at risk is shown on screen.
+- Pixels at or below the dew point are shown in blue (condensation). Pixels where the surface humidity would exceed 80% are shown in pink (mold risk, EN ISO 13788), and over 70% in green (worth watching). The share of the image at risk is shown on screen.
+- One ambient air temperature drives the dew point, the electrical reference and the camera correction. Air, humidity and load are set in the Pro tab.
+- Surface humidity at the coldest point, the spot and each area, and the margin over the dew point, also when nothing is at risk.
 - Temperature factor fRsi for the coldest point and each area, compared with the minimum the air conditions require.
 - A warning when inside and outside differ by less than 10 °C, too little for a reliable survey (EN 13187).
 
 **Electrical inspection**
 - ΔT of each area over a reference area or over ambient air.
 - Severity in words, after NETA MTS Table 100.18: possible, probable, monitor, major.
+- Partial load: enter the load in percent to get the estimated ΔT at full load, which then sets the severity (an estimate, unreliable under 40% load).
 - Rate alarm: warns when the maximum rises faster than a set number of degrees per minute.
 
 **Capture**
@@ -96,7 +99,7 @@ Commands and their values:
 | `photo` | none; answers with the saved file names |
 | `record` | `start`, `stop`; none toggles |
 | `monitor` | `start`, `stop` |
-| `set` | `key:value`, any setting, for example `set&v=material:brick` or `set&v=logInterval:30` |
+| `set` | `key:value`, any setting, for example `set&v=material:brick` or `set&v=logInterval:30`. Pro: `airC` (ambient air; `ambientC` is the same value), `rh`, `outC`, `buildingOn`, `elecOn`, `elecRef` (`area1`, `ambient`), `load` (`10`…`100`) |
 
 Commands answer `{"ok":true}`, or `{"ok":false,"error":…}` with status 500 when they fail and 403 when they are refused. The server answers GET only. To stop other websites from driving the camera through your browser, `/cmd` is refused when it comes from another origin, or when the page was opened by a public host name without the PIN; scripts such as `curl` work as long as they send no `Origin` header. Temperatures are always in °C, also when the display is in °F.
 

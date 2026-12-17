@@ -1,0 +1,7 @@
+- Scheda Pro: aria, umidità e carico si impostano lì, con umidità superficiale, margine sul punto di rugiada ed esito chiaro
+- Una sola temperatura ambiente: cambiandola ora si sposta il punto di rugiada
+- Preavviso al 70% di umidità superficiale; salto elettrico stimato a pieno carico
+- Interfaccia in italiano
+- Aggiornamenti da GitHub (non su F-Droid)
+- Server web più sicuro
+- Correzioni a riconnessione, monitoraggio e video

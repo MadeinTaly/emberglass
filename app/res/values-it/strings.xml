@@ -23,7 +23,7 @@
     <string name="btn_start_monitoring">Avvia monitoraggio</string>
     <string name="btn_stop_monitoring">Ferma monitoraggio</string>
     <string name="note_range">Intervallo: alta sensibilità fino a 150 °C, oppure fino a 550 °C per oggetti molto caldi. Al cambio la camera si ricalibra per qualche secondo.</string>
-    <string name="note_pro">Aria, umidità, riferimento e allarmi sono nelle Impostazioni.</string>
+    <string name="note_pro">Imposta i valori delle modalità attive. Il resto è nelle Impostazioni.</string>
     <string name="toast_photo_saved">Foto salvata: JPEG + TIFF radiometrico</string>
     <string name="battery_title">Esecuzione in background</string>
     <string name="battery_allow">Consenti</string>
@@ -62,18 +62,18 @@
     <string name="set_corrections">Correzioni di misura (inviate alla camera)</string>
     <string name="set_emissivity">Emissività, da 0.01 a 1</string>
     <string name="set_reflected">Temperatura riflessa</string>
-    <string name="set_ambient">Temperatura ambiente</string>
     <string name="set_distance">Distanza dall\'oggetto, m</string>
     <string name="set_material">Materiale (imposta l\'emissività)</string>
     <string name="set_choose_material">Scegli un materiale...</string>
     <string name="set_building">Diagnostica edilizia</string>
     <string name="set_building_on">Mostra condensa e rischio muffa, calcola fRsi</string>
-    <string name="set_indoor_air">Temperatura dell\'aria interna</string>
+    <string name="set_indoor_air">Temperatura ambiente (aria interna)</string>
     <string name="set_outdoor_air">Temperatura dell\'aria esterna</string>
     <string name="set_electrical">Ispezione elettrica</string>
     <string name="set_elec_on">Sovratemperatura di ogni area e gravità</string>
     <string name="set_ref_area1">Confronta con l\'area 1 (componente simile)</string>
     <string name="set_ref_ambient">Confronta con l\'aria ambiente</string>
+    <string name="set_load">Carico dell\'impianto, % (da 10 a 100)</string>
     <string name="set_rate_alarm">Allarme di velocità: massima che sale più di, al minuto (0 = spento)</string>
     <string name="set_monitoring">Monitoraggio</string>
     <string name="set_log_every">Registra ogni, secondi</string>
@@ -97,9 +97,10 @@
     <string name="toast_photo_failed">Foto non riuscita: %1$s</string>
     <string name="alarm_above">ALLARME: sopra %1$s</string>
     <string name="region_line">%1$d  min %2$s  max %3$s  media %4$s</string>
+    <string name="region_rh">"  UR %1$.0f%%"</string>
     <string name="risk">" RISCHIO"</string>
-    <string name="dew_point">Punto di rugiada %1$s, limite muffa %2$s\n</string>
-    <string name="frsi_coldest">fRsi minimo %1$.2f, richiesto %2$.2f: %3$s\n</string>
+    <string name="dew_point">Punto di rugiada %1$s, limite muffa %2$s, limite di attenzione 70%% %3$s\n</string>
+    <string name="frsi_coldest">fRsi minimo %1$s, richiesto %2$s: %3$s\n</string>
     <string name="max_rising">Massima in aumento %1$.1f %2$s/min\n</string>
     <string name="monitor_active">Registrati %1$d campioni, ogni %2$d s</string>
     <string name="info_camera">\nCamera %1$.0f fps, elaborati %2$.0f fps, rendering %3$s</string>
@@ -109,8 +110,8 @@
     <string name="a_number">un numero</string>
     <string name="battery_message">Per lo streaming a schermo spento e il monitoraggio per ore, il risparmio energetico deve lasciare attiva Emberglass. Consentilo nella schermata successiva. Su telefoni vivo, Xiaomi, Huawei e simili apri anche le impostazioni dell\'app e consenti un consumo elevato in background.</string>
     <string name="set_humidity" formatted="false">Umidità relativa interna, %</string>
-    <string name="set_building_help" formatted="false">Blu: sotto il punto di rugiada (condensa). Rosa: umidità superficiale oltre l\'80% (rischio muffa, EN ISO 13788). fRsi richiede almeno 10 C tra interno ed esterno, stabili per ore.</string>
-    <string name="set_elec_help">Gravità secondo NETA MTS Tabella 100.18. L\'aria ambiente è la temperatura dell\'aria interna indicata sopra. Confronta componenti con carico simile.</string>
+    <string name="set_building_help" formatted="false">Blu: sotto il punto di rugiada (condensa). Rosa: UR superficiale oltre l\'80% (rischio muffa, EN ISO 13788). Verde: UR superficiale oltre il 70%, da tenere d\'occhio. fRsi richiede almeno 10 C tra interno ed esterno, stabili per ore. La temperatura ambiente è anche il riferimento elettrico e la correzione ambiente della camera.</string>
+    <string name="set_elec_help" formatted="false">Gravità secondo NETA MTS Tabella 100.18. L\'aria ambiente è la temperatura ambiente impostata in Diagnostica edilizia. Confronta componenti con carico simile. Il valore a pieno carico è una stima, poco affidabile sotto il 40% di carico.</string>
     <string name="set_updates">Aggiornamenti</string>
     <string name="set_upd_check">Controlla aggiornamenti all\'avvio</string>
     <string name="set_upd_beta">Aggiornamenti beta</string>
@@ -122,4 +123,28 @@
     <string name="upd_off">Controllo aggiornamenti disattivato: riattivalo dalle impostazioni</string>
     <string name="upd_downloading">Scarico l\'aggiornamento…</string>
     <string name="upd_failed">Aggiornamento non installato</string>
+    <string name="pro_air">Aria ambiente</string>
+    <string name="pro_rh">Umidità</string>
+    <string name="pro_out">Aria esterna</string>
+    <string name="pro_load">Carico</string>
+    <string name="desc_less">Diminuisci %1$s</string>
+    <string name="desc_more">Aumenta %1$s</string>
+    <string name="cold_above">Punto più freddo %1$s, UR superficiale %2$.0f%%, %3$s sopra il punto di rugiada\n</string>
+    <string name="cold_below">Punto più freddo %1$s, UR superficiale %2$.0f%%, %3$s sotto il punto di rugiada\n</string>
+    <string name="spot_rh">Punto %1$s, UR superficiale %2$.0f%%\n</string>
+    <string name="verdict_dew">CONDENSA: il %1$.1f%% dell\'immagine è sotto il punto di rugiada\n</string>
+    <string name="verdict_mold">RISCHIO MUFFA: il %1$.1f%% dell\'immagine ha UR superficiale oltre l\'80%%\n</string>
+    <string name="verdict_watch">Superficie umida, da tenere d\'occhio: il %1$.1f%% dell\'immagine ha UR superficiale oltre il 70%%\n</string>
+    <string name="verdict_ok">Nessun rischio di condensa o muffa\n</string>
+    <string name="elec_no_areas">Elettrico: nessuna area. Scheda Misura > Aree: trascina un riquadro o tocca un punto su ogni componente.\n</string>
+    <string name="elec_need_second">Elettrico: l\'area 1 è il riferimento. Aggiungi una seconda area sul componente da controllare, oppure confronta con l\'aria ambiente.\n</string>
+    <string name="pro_off">Edilizia: punto di rugiada, condensa e rischio muffa. Elettrico: sovratemperatura di ogni area e gravità.</string>
+    <string name="at_full_load">" (circa %1$s a pieno carico)"</string>
+    <string-array name="severity">
+        <item>ok</item>
+        <item>possibile difetto</item>
+        <item>difetto probabile</item>
+        <item>da monitorare, pianifica la riparazione</item>
+        <item>grave, ripara subito</item>
+    </string-array>
 </resources>

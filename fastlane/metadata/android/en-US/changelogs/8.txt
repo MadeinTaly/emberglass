@@ -1,0 +1,7 @@
+- Pro tab: air, humidity and load set in the tab, with surface humidity, margin over the dew point and clear verdicts
+- One ambient temperature: changing it now moves the dew point
+- Early warning at 70% surface humidity; electrical rise estimated at full load
+- Italian interface
+- Updates from GitHub (not on F-Droid)
+- Safer web server: local network only, wrong PINs throttled
+- Many fixes to camera reconnection, monitoring and video

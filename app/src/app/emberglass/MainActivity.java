@@ -44,7 +44,8 @@ public class MainActivity extends Activity {
     private ThermalView live;          // GPU view (OpenGL ES 3)
     private ImageView image;           // fallback for phones without ES 3: CPU composite
     private TextView stats, maxView, minView, spotView, fpsView, panelText;
-    private Button recBtn, monitorBtn, areasBtn, paletteBtn, highBtn, lowBtn, contrastBtn, buildingBtn, elecBtn;
+    private Button recBtn, monitorBtn, areasBtn, paletteBtn, highBtn, lowBtn, contrastBtn, buildingBtn, elecBtn, refBtn;
+    private Stepper airS, rhS, outS, loadS;
     private TrendView trend;
     private long trendKey = -1;   // what the trend chart last showed; redrawn only when it changes
     private LinearLayout panel;
@@ -494,7 +495,8 @@ public class MainActivity extends Activity {
             }
         }
         panel.removeAllViews();
-        paletteBtn = highBtn = lowBtn = contrastBtn = areasBtn = monitorBtn = buildingBtn = elecBtn = null;
+        paletteBtn = highBtn = lowBtn = contrastBtn = areasBtn = monitorBtn = buildingBtn = elecBtn = refBtn = null;
+        airS = rhS = outS = loadS = null;
         trend = null;
         panelText = null;
         if (sheet != null) {   // landscape: a faded sheet that fades in over the image and out again
@@ -533,9 +535,15 @@ public class MainActivity extends Activity {
                 buildingBtn = button(tr(R.string.btn_building), false, v -> trySet("buildingOn", th.buildingOn ? "0" : "1"));
                 elecBtn = button(tr(R.string.btn_electrical), false, v -> trySet("elecOn", th.elecOn ? "0" : "1"));
                 r.addView(buildingBtn, weight()); r.addView(elecBtn, weight());
-                note(tr(R.string.note_pro));
                 panelText = text(13, INK);
                 panel.addView(panelText);
+                airS = new Stepper(tr(R.string.pro_air), "airC", true, 0, -40, 600);
+                rhS = new Stepper(tr(R.string.pro_rh), "rh", false, 1, 1, 100);
+                outS = new Stepper(tr(R.string.pro_out), "outC", true, 0, -40, 600);
+                loadS = new Stepper(tr(R.string.pro_load), "load", false, 5, 10, 100);
+                refBtn = button("", false, v -> trySet("elecRef", th.elecVsAmbient ? "area1" : "ambient"));
+                row().addView(refBtn, weight());
+                note(tr(R.string.note_pro));
                 break;
             }
             case 2: {   // monitor
@@ -572,6 +580,76 @@ public class MainActivity extends Activity {
         if (b == null) return;
         b.setTextColor(on ? PAPER : INK);
         b.setBackground(press(on));
+    }
+
+    /** A "label − value +" row for a Pro setting. Temperatures show in the current unit; the engine stores Celsius. */
+    private final class Stepper {
+        final LinearLayout row = row();
+        final TextView value = text(14, INK);
+        final String label, key;
+        final boolean temp;
+        final float step, lo, hi;   // step in %, only for non-temperature values; lo/hi in the engine's unit
+
+        Stepper(String label, String key, boolean temp, float step, float lo, float hi) {
+            this.label = label; this.key = key; this.temp = temp; this.step = step; this.lo = lo; this.hi = hi;
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            TextView l = text(14, MUTED);
+            l.setText(label);
+            row.addView(l, new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(stepButton("−", R.string.desc_less, -1));
+            value.setGravity(android.view.Gravity.CENTER);
+            value.setMinWidth(dp(72));
+            value.setMinHeight(dp(48));
+            value.setOnClickListener(v -> edit());
+            row.addView(value);
+            row.addView(stepButton("+", R.string.desc_more, 1));
+        }
+
+        private Button stepButton(String sign, int desc, int dir) {
+            Button b = button(sign, false, v -> bump(dir));
+            b.setMinWidth(dp(48));
+            b.setContentDescription(tr(desc, label));
+            return b;
+        }
+
+        float current() { return key.equals("airC") ? th.airC : key.equals("rh") ? th.rh : key.equals("outC") ? th.outC : th.loadPct; }
+        float shown(float v) { return temp && th.fahrenheit ? v * 9 / 5 + 32 : v; }
+        float toEngine(float v) { return temp && th.fahrenheit ? (v - 32) * 5 / 9 : v; }
+
+        void bump(int dir) {
+            // step from the rounded displayed value so Fahrenheit steps do not drift through the Celsius store
+            float v = Math.round(shown(current()) * 10) / 10f + dir * (temp ? (th.fahrenheit ? 1 : 0.5f) : step);
+            trySet(key, String.format(Locale.US, "%.2f", toEngine(Math.max(shown(lo), Math.min(shown(hi), v)))));
+        }
+
+        void update(boolean show) {
+            row.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (!show) return;
+            String t = temp ? th.fmt(current()) : String.format(Locale.US, "%.0f%%", current());
+            if (!t.contentEquals(value.getText())) value.setText(t);
+        }
+
+        void edit() {
+            LinearLayout box = new LinearLayout(MainActivity.this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(dp(20), dp(8), dp(20), dp(8));
+            box.setBackgroundColor(PAPER_2);
+            EditText in = field(box, label + (temp ? (th.fahrenheit ? " (°F)" : " (°C)") : " (%)"),
+                    String.format(Locale.US, temp ? "%.1f" : "%.0f", shown(current())),
+                    InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | (temp ? InputType.TYPE_NUMBER_FLAG_SIGNED : 0));
+            android.app.AlertDialog d = new android.app.AlertDialog.Builder(MainActivity.this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
+                    .setView(box).setPositiveButton(android.R.string.ok, null).setNegativeButton(android.R.string.cancel, null).show();
+            d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+            in.selectAll();
+            d.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {   // stays open on a bad value
+                try {
+                    e.applySetting(key, String.format(Locale.US, "%.2f", toEngine(Float.parseFloat(in.getText().toString()))), true);
+                    d.dismiss();
+                } catch (RuntimeException ex) {
+                    in.setError(ex instanceof NumberFormatException ? getString(R.string.a_number) : ex.getMessage());
+                }
+            });
+        }
     }
 
     private void onButton(String id) {
@@ -778,6 +856,15 @@ public class MainActivity extends Activity {
             selected(areasBtn, areaMode);
             selected(buildingBtn, th.buildingOn);
             selected(elecBtn, th.elecOn);
+            if (airS != null) {
+                airS.update(th.buildingOn || th.elecOn && th.elecVsAmbient);
+                rhS.update(th.buildingOn);
+                outS.update(th.buildingOn);
+                loadS.update(th.elecOn);
+                refBtn.setVisibility(th.elecOn ? View.VISIBLE : View.GONE);
+                String ref = tr(th.elecVsAmbient ? R.string.set_ref_ambient : R.string.set_ref_area1);
+                if (!ref.contentEquals(refBtn.getText())) refBtn.setText(ref);
+            }
             if (monitorBtn != null) monitorBtn.setText(e.monitor.active() ? tr(R.string.btn_stop_monitoring) : tr(R.string.btn_start_monitoring));
             if (panelText != null) panelText.setText(panelInfo(on));
             if (th.alarm && !alarmed) vibrate();
@@ -796,19 +883,37 @@ public class MainActivity extends Activity {
         if (tab == 0 || tab == 1) {
             for (int i = 0; i < rs.length; i++) {
                 s.append(tr(R.string.region_line, i + 1, th.num(rs[i][0]), th.num(rs[i][1]), th.num(rs[i][2])));
+                if (!Float.isNaN(rs[i][6])) s.append(tr(R.string.region_rh, rs[i][6]));
                 if (th.buildingOn && !Float.isNaN(rs[i][3])) s.append(String.format(Locale.US, "  fRsi %.2f%s", rs[i][3], rs[i][3] < th.fRsiReq ? tr(R.string.risk) : ""));
-                if (th.elecOn && rs[i][5] >= 0) s.append("  ΔT ").append(th.delta(rs[i][4])).append(": ").append(Pro.SEVERITY[(int) rs[i][5]]);
+                if (th.elecOn && rs[i][5] >= 0) {
+                    s.append("  ΔT ").append(th.delta(rs[i][4]));
+                    if (th.loadPct < 100 && !Float.isNaN(rs[i][7])) s.append(tr(R.string.at_full_load, th.delta(rs[i][7])));
+                    s.append(": ").append(getResources().getStringArray(R.array.severity)[(int) rs[i][5]]);
+                }
                 if (th.elecOn && !th.elecVsAmbient && i == 0) s.append(tr(R.string.reference));
                 s.append('\n');
             }
         }
-        if (tab == 1 && on) {
+        if (tab == 1) {
             if (th.buildingOn) {
-                s.append(tr(R.string.dew_point, th.fmt(th.dewC), th.fmt(th.moldC)));
-                s.append(tr(R.string.frsi_coldest, th.fRsiMin, th.fRsiReq, th.fRsiMin < th.fRsiReq ? tr(R.string.mold_risk_caps) : tr(R.string.fine)));
+                s.append(tr(R.string.dew_point, th.fmt(th.dewC), th.fmt(th.moldC), th.fmt(th.watchC)));
+                if (on) {
+                    s.append(tr(th.dewMargin < 0 ? R.string.cold_below : R.string.cold_above, th.fmt(th.min), th.coldRh, th.delta(Math.abs(th.dewMargin))));
+                    if (!Float.isNaN(th.spotRh)) s.append(tr(R.string.spot_rh, th.fmt(th.spot), th.spotRh));
+                    s.append(th.dewShare > 0 ? tr(R.string.verdict_dew, th.dewShare * 100)
+                            : th.moldShare > 0 ? tr(R.string.verdict_mold, th.moldShare * 100)
+                            : th.watchShare > 0 ? tr(R.string.verdict_watch, th.watchShare * 100)
+                            : tr(R.string.verdict_ok));
+                    boolean known = !Float.isNaN(th.fRsiMin) && !Float.isNaN(th.fRsiReq);
+                    s.append(tr(R.string.frsi_coldest, dashed(th.fRsiMin), dashed(th.fRsiReq),
+                            !known ? "--" : th.fRsiMin < th.fRsiReq ? tr(R.string.mold_risk_caps) : tr(R.string.fine)));
+                }
                 if (!th.envelopeValid) s.append(tr(R.string.envelope_invalid));
             }
-            if (th.rateAlarm > 0)
+            if (th.elecOn && rs.length == 0) s.append(tr(R.string.elec_no_areas));
+            else if (th.elecOn && rs.length == 1 && !th.elecVsAmbient) s.append(tr(R.string.elec_need_second));
+            if (!th.buildingOn && !th.elecOn) s.append(tr(R.string.pro_off));
+            if (on && th.rateAlarm > 0)
                 s.append(tr(R.string.max_rising, th.fahrenheit ? th.rate * 9 / 5 : th.rate, th.fahrenheit ? "F" : "C"));
         }
         if (tab == 2) {
@@ -824,6 +929,8 @@ public class MainActivity extends Activity {
         }
         return s.toString().trim();
     }
+
+    private static String dashed(float v) { return Float.isNaN(v) ? "--" : String.format(Locale.US, "%.2f", v); }
 
     @SuppressWarnings("deprecation")
     private void vibrate() {
@@ -875,7 +982,6 @@ public class MainActivity extends Activity {
         section(list, tr(R.string.set_corrections));
         EditText ems = plain(list, tr(R.string.set_emissivity), "emissivity", e.corrEmissivity);
         EditText refl = temperature(list, tr(R.string.set_reflected), "reflectedC", e.corrReflectedC);
-        EditText amb = temperature(list, tr(R.string.set_ambient), "ambientC", e.corrAmbientC);
         plain(list, tr(R.string.set_distance), "distanceM", e.corrDistanceM);
         TextView ml = text(14, MUTED);
         ml.setText(tr(R.string.set_material));
@@ -908,6 +1014,7 @@ public class MainActivity extends Activity {
         (th.elecVsAmbient ? r2 : r1).setChecked(true);
         ref.setOnCheckedChangeListener((g, id) -> trySet("elecRef", r2.isChecked() ? "ambient" : "area1"));
         list.addView(ref);
+        plain(list, tr(R.string.set_load), "load", th.loadPct);
         plain(list, tr(R.string.set_rate_alarm), "rateAlarm", th.rateAlarm);
         TextView eh = text(13, MUTED);
         eh.setText(tr(R.string.set_elec_help));
@@ -947,7 +1054,7 @@ public class MainActivity extends Activity {
         });
 
         // switching the unit converts the temperature fields in place
-        EditText[] temps = {alarmC, lo, hi, refl, amb, air, out};
+        EditText[] temps = {alarmC, lo, hi, refl, air, out};
         units.setOnCheckedChangeListener((g, id) -> {
             boolean toF = f.isChecked();
             if (toF == th.fahrenheit) return;

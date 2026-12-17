@@ -23,7 +23,7 @@
     <string name="btn_start_monitoring">Start monitoring</string>
     <string name="btn_stop_monitoring">Stop monitoring</string>
     <string name="note_range">Range: high sensitivity up to 150 °C, or up to 550 °C for hot objects. Switching recalibrates for a few seconds.</string>
-    <string name="note_pro">Air, humidity, reference and alarms are in Settings.</string>
+    <string name="note_pro">Set the values for the modes that are on. Settings has the rest.</string>
     <string name="toast_photo_saved">Photo saved: JPEG + radiometric TIFF</string>
     <string name="battery_title">Keep running in the background</string>
     <string name="battery_allow">Allow</string>
@@ -62,18 +62,18 @@
     <string name="set_corrections">Measurement corrections (sent to the camera)</string>
     <string name="set_emissivity">Emissivity, 0.01 to 1</string>
     <string name="set_reflected">Reflected temperature</string>
-    <string name="set_ambient">Ambient temperature</string>
     <string name="set_distance">Distance to the object, m</string>
     <string name="set_material">Material (sets the emissivity)</string>
     <string name="set_choose_material">Choose a material...</string>
     <string name="set_building">Building diagnostics</string>
     <string name="set_building_on">Show condensation and mold risk, compute fRsi</string>
-    <string name="set_indoor_air">Indoor air temperature</string>
+    <string name="set_indoor_air">Ambient air temperature (indoor)</string>
     <string name="set_outdoor_air">Outdoor air temperature</string>
     <string name="set_electrical">Electrical inspection</string>
     <string name="set_elec_on">Rise of each area and severity</string>
     <string name="set_ref_area1">Compare with area 1 (similar part)</string>
     <string name="set_ref_ambient">Compare with ambient air</string>
+    <string name="set_load">Load of the equipment, % (10 to 100)</string>
     <string name="set_rate_alarm">Rate alarm: max rising faster than, per minute (0 = off)</string>
     <string name="set_monitoring">Monitoring</string>
     <string name="set_log_every">Log every, seconds</string>
@@ -97,9 +97,10 @@
     <string name="toast_photo_failed">Photo failed: %1$s</string>
     <string name="alarm_above">ALARM: above %1$s</string>
     <string name="region_line">%1$d  min %2$s  max %3$s  avg %4$s</string>
+    <string name="region_rh">"  RH %1$.0f%%"</string>
     <string name="risk">" RISK"</string>
-    <string name="dew_point">Dew point %1$s, mold limit %2$s\n</string>
-    <string name="frsi_coldest">fRsi coldest %1$.2f, needed %2$.2f: %3$s\n</string>
+    <string name="dew_point">Dew point %1$s, mold limit %2$s, 70%% watch limit %3$s\n</string>
+    <string name="frsi_coldest">fRsi coldest %1$s, needed %2$s: %3$s\n</string>
     <string name="max_rising">Max rising %1$.1f %2$s/min\n</string>
     <string name="monitor_active">Recording %1$d samples, every %2$d s</string>
     <string name="info_camera">\nCamera %1$.0f fps, processed %2$.0f fps, render %3$s</string>
@@ -109,8 +110,8 @@
     <string name="a_number">a number</string>
     <string name="battery_message">To stream with the screen off and to monitor for hours, the battery saver must leave Emberglass running. Allow it in the next screen. On vivo, Xiaomi, Huawei and similar phones also open the app settings and allow high background power use.</string>
     <string name="set_humidity" formatted="false">Indoor relative humidity, %</string>
-    <string name="set_building_help" formatted="false">Blue: below the dew point (condensation). Pink: surface humidity over 80% (mold risk, EN ISO 13788). fRsi needs at least 10 C between inside and outside, steady for hours.</string>
-    <string name="set_elec_help">Severity after NETA MTS Table 100.18. Ambient air is the indoor air temperature above. Compare components under similar load.</string>
+    <string name="set_building_help" formatted="false">Blue: below the dew point (condensation). Pink: surface RH over 80% (mold risk, EN ISO 13788). Green: surface RH over 70%, watch it. fRsi needs at least 10 C between inside and outside, steady for hours. The ambient air temperature is also the electrical reference and the camera\'s ambient correction.</string>
+    <string name="set_elec_help" formatted="false">Severity after NETA MTS Table 100.18. Ambient air is the ambient air temperature set in Building diagnostics. Compare components under similar load. The full-load figure is an estimate, unreliable under 40% load.</string>
     <string name="set_updates">Updates</string>
     <string name="set_upd_check">Check for updates at start</string>
     <string name="set_upd_beta">Beta updates</string>
@@ -122,4 +123,28 @@
     <string name="upd_off">Update check off: turn it back on in the settings</string>
     <string name="upd_downloading">Downloading the update…</string>
     <string name="upd_failed">Update not installed</string>
+    <string name="pro_air">Ambient air</string>
+    <string name="pro_rh">Humidity</string>
+    <string name="pro_out">Outdoor air</string>
+    <string name="pro_load">Load</string>
+    <string name="desc_less">Decrease %1$s</string>
+    <string name="desc_more">Increase %1$s</string>
+    <string name="cold_above">Coldest point %1$s, surface RH %2$.0f%%, %3$s above the dew point\n</string>
+    <string name="cold_below">Coldest point %1$s, surface RH %2$.0f%%, %3$s below the dew point\n</string>
+    <string name="spot_rh">Spot %1$s, surface RH %2$.0f%%\n</string>
+    <string name="verdict_dew">CONDENSATION: %1$.1f%% of the image is below the dew point\n</string>
+    <string name="verdict_mold">MOLD RISK: %1$.1f%% of the image has surface RH over 80%%\n</string>
+    <string name="verdict_watch">Humid surface, watch it: %1$.1f%% of the image has surface RH over 70%%\n</string>
+    <string name="verdict_ok">No condensation or mold risk\n</string>
+    <string name="elec_no_areas">Electrical: no areas yet. Measure tab > Areas: drag a box or tap a point on each component.\n</string>
+    <string name="elec_need_second">Electrical: area 1 is the reference. Add a second area on the component to inspect, or compare with ambient air.\n</string>
+    <string name="pro_off">Building: dew point, condensation and mold risk. Electrical: temperature rise of each area and severity.</string>
+    <string name="at_full_load">" (about %1$s at full load)"</string>
+    <string-array name="severity">
+        <item>ok</item>
+        <item>possible deficiency</item>
+        <item>probable deficiency</item>
+        <item>monitor, plan repair</item>
+        <item>major, repair now</item>
+    </string-array>
 </resources>

@@ -195,8 +195,8 @@ final class ThermalView extends FrameLayout {
     private static final String FS = "#version 300 es\n"
             + "precision highp float;\n"
             + "uniform highp sampler2D uVals; uniform highp sampler2D uCurve; uniform sampler2D uLut;\n"
-            + "uniform float uLo, uHi, uAlarm, uDew, uMold; uniform int uEq, uIso, uBld;\n"
-            + "uniform vec3 uAlarmC, uDewC, uMoldC;\n"
+            + "uniform float uLo, uHi, uAlarm, uDew, uMold, uWatch; uniform int uEq, uIso, uBld;\n"
+            + "uniform vec3 uAlarmC, uDewC, uMoldC, uWatchC;\n"
             + "in vec2 uv; out vec4 o;\n"
             + "float val(ivec2 p) { return texelFetch(uVals, clamp(p, ivec2(0), ivec2(255, 191)), 0).r; }\n"
             + "vec4 cr(float t) { float t2 = t * t, t3 = t2 * t;\n"   // Catmull-Rom weights
@@ -213,6 +213,7 @@ final class ThermalView extends FrameLayout {
             + "  if (uIso == 1 && v >= uAlarm) { o = vec4(uAlarmC, 1.0); return; }\n"
             + "  if (uBld == 1 && v <= uDew) { o = vec4(uDewC, 1.0); return; }\n"
             + "  if (uBld == 1 && v <= uMold) { o = vec4(uMoldC, 1.0); return; }\n"
+            + "  if (uBld == 1 && v <= uWatch) { o = vec4(uWatchC, 1.0); return; }\n"
             + "  float f = clamp((v - uLo) / max(uHi - uLo, 0.5), 0.0, 1.0), idx = f;\n"
             + "  if (uEq == 1) { float x = f * " + Thermal.CURVE_BINS + ".0 - 0.5; float x0 = clamp(floor(x), 0.0, "
             + (Thermal.CURVE_BINS - 1) + ".0);\n"
@@ -225,7 +226,7 @@ final class ThermalView extends FrameLayout {
     private final class Renderer implements GLSurfaceView.Renderer {
         private final int bg;
         // uniform/attribute locations, looked up once per GL context in onSurfaceCreated
-        private int uVals, uCurve, uLut, uLo, uHi, uEq, uIso, uAlarm, uBld, uDew, uMold, uAlarmC, uDewC, uMoldC, aPos, aUv;
+        private int uVals, uCurve, uLut, uLo, uHi, uEq, uIso, uAlarm, uBld, uDew, uMold, uAlarmC, uDewC, uMoldC, uWatch, uWatchC, aPos, aUv;
         private final float[] fitBuf = new float[3];
         private int prog, texVals, texCurve, texLut, lutPalette = -1, w, h;
         private final FloatBuffer vals = ByteBuffer.allocateDirect(Thermal.W * Thermal.H * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -240,6 +241,7 @@ final class ThermalView extends FrameLayout {
             uVals = loc("uVals"); uCurve = loc("uCurve"); uLut = loc("uLut"); uLo = loc("uLo"); uHi = loc("uHi");
             uEq = loc("uEq"); uIso = loc("uIso"); uAlarm = loc("uAlarm"); uBld = loc("uBld"); uDew = loc("uDew");
             uMold = loc("uMold"); uAlarmC = loc("uAlarmC"); uDewC = loc("uDewC"); uMoldC = loc("uMoldC");
+            uWatch = loc("uWatch"); uWatchC = loc("uWatchC");
             aPos = GLES30.glGetAttribLocation(prog, "aPos");
             aUv = GLES30.glGetAttribLocation(prog, "aUv");
             int[] t = new int[3];
@@ -291,8 +293,8 @@ final class ThermalView extends FrameLayout {
             GLES30.glUniform1i(uVals, 0); GLES30.glUniform1i(uCurve, 1); GLES30.glUniform1i(uLut, 2);
             GLES30.glUniform1f(uLo, lo); GLES30.glUniform1f(uHi, hi); GLES30.glUniform1i(uEq, eq ? 1 : 0);
             GLES30.glUniform1i(uIso, th.alarmOn ? 1 : 0); GLES30.glUniform1f(uAlarm, th.alarmC);
-            GLES30.glUniform1i(uBld, th.buildingOn ? 1 : 0); GLES30.glUniform1f(uDew, th.dewC); GLES30.glUniform1f(uMold, th.moldC);
-            u3(uAlarmC, Thermal.ALARM_COLOR); u3(uDewC, Thermal.CONDENSATION_COLOR); u3(uMoldC, Thermal.MOLD_COLOR);
+            GLES30.glUniform1i(uBld, th.buildingOn ? 1 : 0); GLES30.glUniform1f(uDew, th.dewC); GLES30.glUniform1f(uMold, th.moldC); GLES30.glUniform1f(uWatch, th.watchC);
+            u3(uAlarmC, Thermal.ALARM_COLOR); u3(uDewC, Thermal.CONDENSATION_COLOR); u3(uMoldC, Thermal.MOLD_COLOR); u3(uWatchC, Thermal.WATCH_COLOR);
             // quad corners: screen (x, y) -> displayed image (0..outW, 0..outH) -> sensor uv, so rotation/mirror is free
             float ow = th.outW(), oh = th.outH();
             quad.clear();
