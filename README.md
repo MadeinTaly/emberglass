@@ -2,7 +2,7 @@
 
 # Emberglass
 
-[![CI](https://github.com/MadeinTaly/emberglass/actions/workflows/ci.yml/badge.svg)](https://github.com/MadeinTaly/emberglass/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/MadeinTaly/emberglass)](https://github.com/MadeinTaly/emberglass/releases/latest) [![License: MIT](https://img.shields.io/github/license/MadeinTaly/emberglass)](LICENSE) [![Downloads](https://img.shields.io/github/downloads/MadeinTaly/emberglass/total)](https://github.com/MadeinTaly/emberglass/releases)
+[![CI](https://github.com/MadeinTaly/emberglass/actions/workflows/ci.yml/badge.svg)](https://github.com/MadeinTaly/emberglass/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/MadeinTaly/emberglass)](https://github.com/MadeinTaly/emberglass/releases/latest) [![License: AGPL-3.0](https://img.shields.io/github/license/MadeinTaly/emberglass)](LICENSE) [![Downloads](https://img.shields.io/github/downloads/MadeinTaly/emberglass/total)](https://github.com/MadeinTaly/emberglass/releases)
 
 *Memento ardere.*
 
@@ -185,4 +185,11 @@ InfiRay, P2 Pro and Topdon are trademarks of their respective owners. This proje
 
 ## License
 
-[MIT](LICENSE). The fonts keep their own license (OFL 1.1).
+[GNU AGPL v3.0 only](LICENSE) (`AGPL-3.0-only`). The fonts keep their own license (OFL 1.1).
+
+Copyright (c) 2026 MadeinTaly.
+
+Additional term under section 7(b) of the AGPL: copies and modified versions must keep the author attribution to MadeinTaly
+and the link to https://github.com/MadeinTaly/emberglass, in the source and in the legal or about notices shown to users, where present.
+
+Versions published before this change stay under the license they were released with.
