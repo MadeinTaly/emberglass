@@ -1,0 +1,4 @@
+repository: https://github.com/MadeinTaly/emberglass
+license: AGPL-3.0-only
+tags: [thermal-camera, infrared, usb, diagnostics]
+metadata_sources: [fastlane, github]

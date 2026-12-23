@@ -116,7 +116,7 @@ There is no authentication by default. Set a PIN of up to 8 digits in the settin
 
 ## Install
 
-Download `emberglass.apk` from the [releases](../../releases), or let [Obtainium](https://obtainium.imranr.dev/) follow this repository. Then:
+Download `emberglass.apk` from the [releases](../../releases), or [add it to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/MadeinTaly/emberglass). Then:
 
 1. Open the app and allow the camera permission. Android requires it for any USB camera.
 2. Plug in the thermal camera and allow USB access.
