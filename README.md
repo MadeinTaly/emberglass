@@ -2,6 +2,8 @@
 
 # Emberglass
 
+**Created by [MadeinTaly](https://github.com/MadeinTaly)** · Copyright © 2026 MadeinTaly · [AGPL-3.0](LICENSE)
+
 [![CI](https://github.com/MadeinTaly/emberglass/actions/workflows/ci.yml/badge.svg)](https://github.com/MadeinTaly/emberglass/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/MadeinTaly/emberglass)](https://github.com/MadeinTaly/emberglass/releases/latest) [![License: AGPL-3.0](https://img.shields.io/github/license/MadeinTaly/emberglass)](LICENSE) [![Downloads](https://img.shields.io/github/downloads/MadeinTaly/emberglass/total)](https://github.com/MadeinTaly/emberglass/releases)
 
 *Memento ardere.*
@@ -180,16 +182,20 @@ InfiRay, P2 Pro and Topdon are trademarks of their respective owners. This proje
 ## Credits
 
 - Interface theme: Arcade, from the Hallmark design system.
-- Fonts: [Bungee](https://github.com/djrrb/Bungee), [Chivo](https://github.com/Omnibus-Type/Chivo) and [Silkscreen](https://github.com/googlefonts/silkscreen), under the SIL Open Font License 1.1 (`app/assets/fonts/OFL.txt`).
+- Fonts: [Bungee](https://github.com/djrrb/Bungee), [Chivo](https://github.com/Omnibus-Type/Chivo) and [Silkscreen](https://github.com/googlefonts/silkscreen).
 - Camera protocol notes: the community work collected in [HARDWARE.md](HARDWARE.md), in particular P2Pro-Viewer by LeoDJ, and p2-viewer by lbatalha and stanelie.
 
-## License
+## License and credit
 
-[GNU AGPL v3.0 only](LICENSE) (`AGPL-3.0-only`). The fonts keep their own license (OFL 1.1).
+Copyright © 2026 **MadeinTaly**. Free software under the
+[GNU Affero General Public License, version 3](LICENSE).
 
-Copyright (c) 2026 MadeinTaly.
+- You may use, change and sell it.
+- If you distribute it, or let people use a modified version over a network, you must give them the
+  complete source code under the same license.
+- As an additional term (section 7(b)), you must keep the author credit in the app and in this
+  repository:
 
-Additional term under section 7(b) of the AGPL: copies and modified versions must keep the author attribution to MadeinTaly
-and the link to https://github.com/MadeinTaly/emberglass, in the source and in the legal or about notices shown to users, where present.
+> emberglass by [MadeinTaly](https://github.com/MadeinTaly) · https://github.com/MadeinTaly/emberglass
 
-Versions published before this change stay under the license they were released with.
+If you changed something, say so. The full terms and the third-party notices are in [NOTICE](NOTICE).
