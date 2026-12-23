@@ -35,6 +35,7 @@ public class MonitorService extends Service {
         Engine e = Engine.get(this);
         engine = e;
         if (intent != null && STOP.equals(intent.getAction())) {   // Stop in the notification ends both jobs
+            if (e.recorder.running()) e.recorder.stop();
             e.applySetting("backgroundStream", "0", true);
             e.stopMonitoring();
             stopSelf();
@@ -42,10 +43,10 @@ public class MonitorService extends Service {
         }
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 26)
-            nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Monitoring", NotificationManager.IMPORTANCE_LOW));
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL, getString(R.string.set_monitoring), NotificationManager.IMPORTANCE_LOW));
         // After startForegroundService() the service must call startForeground() even when it is about to
         // stop, or the system kills the app ("did not then call startForeground").
-        boolean needed = e.monitor.active() || e.backgroundStream;
+        boolean needed = e.busy();
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(1, build(e), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
             else startForeground(1, build(e));
@@ -104,7 +105,7 @@ public class MonitorService extends Service {
     private final Runnable update = new Runnable() {
         @Override public void run() {
             Engine e = Engine.get(MonitorService.this);
-            if (!e.monitor.active() && !e.backgroundStream) { stopSelf(); return; }   // both jobs ended elsewhere
+            if (!e.busy()) { stopSelf(); return; }   // all jobs ended elsewhere
             syncWifi(e);   // background streaming may have been switched on or off
             getSystemService(NotificationManager.class).notify(1, build(e));
             h.postDelayed(this, 10_000);
@@ -114,19 +115,39 @@ public class MonitorService extends Service {
     private Notification build(Engine e) {
         Thermal th = e.th;
         String text = th.warming || th.frames == 0 ? e.status
-                : (th.alarm ? "ALARM. " : "") + "Max " + th.fmt(th.max) + ", min " + th.fmt(th.min)
-                + (e.monitor.active() ? ", " + e.monitor.rows() + " samples" : "");
+                : (th.alarm ? th.words[0] + ". " : "") + readings(th)
+                + (e.monitor.active() ? ", " + getString(R.string.note_samples, e.monitor.rows()) : "");
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
         int imm = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), imm);
         PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, MonitorService.class).setAction(STOP), imm);
         return b.setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle(e.monitor.active() ? "Emberglass monitoring" : "Emberglass streaming")
-                .setContentText(text + "  http://" + Engine.ip() + ":" + Engine.PORT)
+                .setContentTitle(getString(e.monitor.active() ? R.string.note_monitoring : e.backgroundStream ? R.string.note_streaming : R.string.note_recording))
+                .setContentText(text + "  http://" + Engine.ip() + ":" + e.port)
                 .setOngoing(true)
                 .setContentIntent(open)
-                .addAction(new Notification.Action.Builder(null, "Stop", stop).build())
+                .addAction(new Notification.Action.Builder(null, getString(R.string.note_stop), stop).build())
                 .build();
+    }
+
+    private static String readings(Thermal th) { return "Max " + th.fmt(th.max) + ", min " + th.fmt(th.min); }
+
+    /** Alarm with the screen off or another app in front: its own channel, so its sound can be chosen in the system settings. */
+    static void notifyAlarm(Engine e) {
+        Context c = e.ctx;
+        Thermal th = e.th;
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel("alarm", c.getString(R.string.set_alarm), NotificationManager.IMPORTANCE_HIGH));
+        String title = th.over ? c.getString(R.string.alarm_above, th.fmt(th.alarmC))
+                : c.getString(R.string.alarm_rising, th.delta(th.rate));
+        nm.notify(2, new Notification.Builder(c, "alarm")
+                .setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle(title)
+                .setContentText(readings(th))
+                .setCategory(Notification.CATEGORY_ALARM)
+                .setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                .build());
     }
 
     @Override public void onDestroy() {
@@ -141,7 +162,7 @@ public class MonitorService extends Service {
         // camera and the web server any more, and without the notification they would run invisibly.
         Engine e = engine;
         engine = null;
-        if (e != null && !e.monitor.active() && !e.backgroundStream && !e.recorder.running() && !activityAlive()) e.shutdown();
+        if (e != null && !e.busy() && !activityAlive()) e.shutdown();
         super.onDestroy();
     }
 }

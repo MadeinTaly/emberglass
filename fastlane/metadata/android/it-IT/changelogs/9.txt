@@ -1,0 +1,8 @@
+- Blocca: ferma l'immagine, poi misura o salvala
+- Zoom con due dita fino a 6x
+- Notifica sonora di allarme con l'app in background
+- I tasti volume scattano una foto, da condividere subito
+- Pagina web anche in italiano, con la scala colori
+- La camera si ricollega da sola dopo un errore USB o un blocco
+- Il video continua a schermo spento
+- Più dispositivi: x86, tablet e TV box senza fotocamera

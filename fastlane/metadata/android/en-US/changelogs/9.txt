@@ -1,0 +1,8 @@
+- Hold: freeze the image, then measure or save it
+- Pinch to zoom up to 6x
+- Alarm notification with sound when the app is in the background
+- Volume keys take a photo; share it right after
+- Web page in Italian too, with the color scale
+- The camera reconnects by itself after a USB error or a stall
+- Video keeps recording with the screen off
+- More devices: x86, tablets and TV boxes without a built-in camera

@@ -73,6 +73,16 @@ final class Monitor {
         event("monitoring started, every " + intervalSec + " s");
     }
 
+    /** Changes the sampling interval, also of a running session. */
+    synchronized void interval(int sec) {
+        if (sec == intervalSec) return;
+        intervalSec = sec;
+        if (!active) return;
+        task.cancel(false);
+        task = timer.scheduleWithFixedDelay(this::tick, sec, sec, TimeUnit.SECONDS);
+        event("now every " + sec + " s");
+    }
+
     synchronized void stop() {
         if (!active) return;
         event("monitoring stopped");
@@ -186,7 +196,7 @@ final class Monitor {
     private void write(String line) {
         Writer w = out;
         if (w == null) return;
-        try { w.write(line); w.flush(); } catch (IOException ignored) { }
+        try { w.write(line); w.flush(); } catch (IOException ex) { e.setStatus("log not written: " + ex.getMessage()); }
     }
 
     String json() {
@@ -196,6 +206,9 @@ final class Monitor {
 
     /** Samples newer than `since` seconds: {"startMs":..,"samples":[[t,max,min,center,spot,r1..r6],..],"events":[[t,"text"],..]} */
     String historyJson(double since) {
+        // 0 = everything, also what happened in the first millisecond; else times go out rounded to 0.1 s, and
+        // without the margin the client's last sample came back at every request
+        since += since > 0 ? 0.06 : -1;
         StringBuilder b = new StringBuilder("{\"startMs\":").append(startMs).append(",\"active\":").append(active).append(",\"samples\":[");
         boolean first = true;
         synchronized (samples) {
@@ -206,7 +219,7 @@ final class Monitor {
                 b.append('[');
                 for (int i = 0; i < s.length; i++) {
                     if (i > 0) b.append(',');
-                    b.append(Float.isNaN(s[i]) ? "null" : String.format(Locale.US, i == 0 ? "%.1f" : "%.2f", s[i]));
+                    Fmt.fixedOrNull(b, s[i], i == 0 ? 1 : 2);   // up to 220000 numbers per request: no Formatter
                 }
                 b.append(']');
             }

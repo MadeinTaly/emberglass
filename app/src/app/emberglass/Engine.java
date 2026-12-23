@@ -10,6 +10,8 @@ import android.graphics.Bitmap;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -75,14 +77,21 @@ final class Engine implements Web.Commands {
             UsbDevice d = i.getParcelableExtra(UsbManager.EXTRA_DEVICE);
             String a = i.getAction();
             if (ACTION_PERMISSION.equals(a)) {
+                askedMs = 0;
                 if (i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && d != null) openCamera(d);
-                else setStatus("USB permission denied");
+                else setStatus(ctx.getString(R.string.st_usb_denied));
             } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(a)) {
-                if (cam != null) monitor.event("camera unplugged");
+                // a hub, a mouse or a card reader: not our camera
+                if (d != null && !(camName != null ? camName.equals(d.getDeviceName()) : Uvc.isVideo(d))) return;
+                if (camName != null) monitor.event("camera unplugged");
+                camName = null;
+                askedMs = 0;
                 closeCamera();
-                setStatus("camera unplugged");
+                setStatus(ctx.getString(R.string.st_unplugged));
                 th.resetStream("disconnected");
             } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(a)) {
+                if (cam != null || d != null && !Uvc.isVideo(d)) return;
+                openFails = 0;
                 th.resetStream("connecting");
                 findCamera();   // auto-resume, also while monitoring in the background
             }
@@ -93,6 +102,9 @@ final class Engine implements Web.Commands {
         Debug.init(ctx);
         loadSettings();
         th.updateAir();
+        th.words = ctx.getResources().getStringArray(R.array.overlay);
+        th.severity = ctx.getResources().getStringArray(R.array.severity);
+        th.onAlarm = this::alarmRaised;
         IntentFilter f = new IntentFilter(ACTION_PERMISSION);
         f.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         f.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
@@ -100,15 +112,20 @@ final class Engine implements Web.Commands {
         else ctx.registerReceiver(usbReceiver, f);
         try {
             web = new Web(th, this, readAsset("index.html"));
-            web.start(PORT);
+            for (int p = PORT; ; p++) {   // 8080 is popular: another app may already hold it
+                try { web.start(p); port = p; break; }
+                catch (IOException e) { if (p == PORT + 4) throw e; }
+            }
         } catch (IOException e) {
             setStatus("web server failed: " + e.getMessage());
         }
-        // sensor temperature, every 2 s
+        // stream watchdog and sensor temperature, every 2 s
         cmdThread.scheduleWithFixedDelay(() -> {
+            checkStall();
             Tiny t = tiny;
             if (t == null || vtempBroken) return;
-            try { vtemp = t.sensorVtemp(); shutterVtemp = t.shutterVtemp(); } catch (IOException e) { vtempBroken = true; }
+            try { vtemp = t.sensorVtemp(); shutterVtemp = t.shutterVtemp(); }
+            catch (IOException | RuntimeException e) { vtempBroken = true; }   // an escaped exception would end the watchdog too
         }, 2, 2, TimeUnit.SECONDS);
     }
 
@@ -120,13 +137,41 @@ final class Engine implements Web.Commands {
             stopped = true;
         }
         replaying = false;
+        ui.removeCallbacksAndMessages(null);
         monitor.stop();
+        keepAlive(false);   // the service may be up only for a recording
         if (recorder.running()) recorder.stop();   // finishes the MP4 (else it stays pending and the thread loops)
         try { ctx.unregisterReceiver(usbReceiver); } catch (IllegalArgumentException ignored) { }
         closeCamera();
         th.stop();
         if (web != null) web.stop();
         cmdThread.shutdownNow();
+    }
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    /** Port the web server really got: PORT, or one of the next four when it was taken. */
+    volatile int port = PORT;
+    /** USB device name of the camera in use, kept until it is unplugged (cam is cleared when the stream dies). */
+    private volatile String camName;
+    private volatile int openFails;
+    private long askedMs;   // last USB permission request, 0 = answered
+
+    // --- alarm ------------------------------------------------------------------------
+
+    /** The activity is on screen: it shows the alarm itself. */
+    volatile boolean uiVisible;
+    private long alarmNotedMs;
+
+    /** Processing thread, when the alarm starts: vibrate, and notify (with sound) when nobody sees the screen. */
+    private void alarmRaised() {
+        android.os.Vibrator v = (android.os.Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+        // USAGE_ALARM: Android drops other vibrations of an app in the background
+        if (v != null && v.hasVibrator()) v.vibrate(android.os.VibrationEffect.createWaveform(new long[]{0, 200, 120, 200}, -1),
+                new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).build());
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (uiVisible || alarmNotedMs != 0 && now - alarmNotedMs < 30_000) return;
+        alarmNotedMs = now;
+        MonitorService.notifyAlarm(this);
     }
 
     void setStatus(String s) {
@@ -138,31 +183,38 @@ final class Engine implements Web.Commands {
 
     void findCamera() {
         if (cam != null || stopped) return;
+        if (askedMs != 0 && android.os.SystemClock.elapsedRealtime() - askedMs < 5000) return;   // attach broadcast and activity both ask
         UsbDevice pick = null;
         for (UsbDevice d : usb.getDeviceList().values()) {
             if (!Uvc.isVideo(d)) continue;
             if (pick == null || d.getVendorId() == 0x0bda) pick = d;
         }
         if (pick == null) {
-            if (!startReplay()) { setStatus("plug in the thermal camera"); th.phase = "disconnected"; }
+            if (!startReplay()) { setStatus(ctx.getString(R.string.st_plug_in)); th.phase = "disconnected"; }
             return;
         }
         if (usb.hasPermission(pick)) { openCamera(pick); return; }
-        setStatus("waiting for USB permission");
+        setStatus(ctx.getString(R.string.st_usb_wait));
+        askedMs = android.os.SystemClock.elapsedRealtime();
         Intent i = new Intent(ACTION_PERMISSION).setPackage(ctx.getPackageName());
         int flags = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
         usb.requestPermission(pick, PendingIntent.getBroadcast(ctx, 0, i, flags));
     }
 
-    private synchronized void openCamera(UsbDevice d) {
+    /** Off the UI thread: with a camera that does not answer, the USB timeouts add up to several seconds. */
+    private void openCamera(UsbDevice d) { new Thread(() -> openNow(d), "usb-open").start(); }
+
+    private synchronized void openNow(UsbDevice d) {
         if (cam != null || stopped) return;
         // the permission broadcast can be spoofed on Android 8-12: never trust its "granted" extra alone
-        if (!usb.hasPermission(d)) { setStatus("USB permission denied"); return; }
+        if (!usb.hasPermission(d)) { setStatus(ctx.getString(R.string.st_usb_denied)); return; }
         replaying = false;
         String id = String.format(Locale.US, "%04x:%04x", d.getVendorId(), d.getProductId());
         try {
             Uvc u = Uvc.open(usb, d, Thermal.W, Thermal.H * 2);
             cam = u;
+            camName = d.getDeviceName();
+            openFails = 0;
             tiny = new Tiny(u.conn);
             vtempBroken = false;
             setStatus("camera " + id + " warming up (" + u.info + ")");
@@ -171,10 +223,26 @@ final class Engine implements Web.Commands {
             Thread reader = new Thread(() -> readLoop(u), "uvc-read");
             reader.setPriority(Thread.MAX_PRIORITY);
             reader.start();
-            cmdThread.execute(this::initCommands);
+            if (stopped) closeCamera();   // shutdown() came while opening
+            else cmdThread.execute(this::initCommands);
         } catch (IOException | RuntimeException e) {   // SecurityException / IllegalArgumentException from openDevice
+            closeCamera();
             setStatus("camera " + id + ": " + e.getMessage());
+            if (++openFails <= 3) ui.postDelayed(this::findCamera, 1500);   // often busy or still booting right after the plug
         }
+    }
+
+    private long stallNs;
+    private int stallTicks;
+
+    /** Command thread, every 2 s (never during a command): a stream that stays open but silent for 14 s is restarted. */
+    private void checkStall() {
+        Uvc u = cam;
+        long last = th.lastFrameNs();
+        if (u == null || last != stallNs) { stallNs = last; stallTicks = 0; return; }
+        if (++stallTicks < 7) return;
+        stallTicks = 0;
+        u.close();   // read() returns, readLoop() reconnects
     }
 
     private void readLoop(Uvc u) {
@@ -188,9 +256,19 @@ final class Engine implements Web.Commands {
             buf.rewind();
             th.submit(buf);
         }
-        if (cam == u) { cam = null; tiny = null; }
+        boolean lost;
+        synchronized (this) {   // against openCamera(): never clear the next session's camera
+            lost = cam == u && !stopped;
+            if (cam == u) { cam = null; tiny = null; }
+        }
         // close the connection on the command thread: a Tiny controlTransfer may be running there right now
         try { cmdThread.execute(u::release); } catch (java.util.concurrent.RejectedExecutionException e) { u.release(); }
+        if (lost) {   // not closed by us: unplugged (the broadcast follows) or a USB error with the camera still there
+            setStatus(ctx.getString(R.string.st_lost));
+            th.resetStream("connecting");
+            monitor.event("camera stream lost");
+            ui.postDelayed(this::findCamera, 2000);
+        }
     }
 
     /**
@@ -332,10 +410,14 @@ final class Engine implements Web.Commands {
                 else if ("stop".equals(v)) stopMonitoring();
                 else throw new IllegalArgumentException("monitor: start or stop");
                 break;
+            case "freeze":
+                if (monitor.active()) throw new IllegalStateException("not while monitoring");
+                if (!th.frozen && th.notice() != 0) throw new IllegalStateException("no image yet");
+                th.frozen = v == null ? !th.frozen : on(v);
+                break;
             case "photo": return "{\"ok\":true,\"saved\":\"" + savePhoto() + "\"}";
             case "record":
-                if ("stop".equals(v) || (v == null && recorder.running())) recorder.stop();
-                else recorder.start(recordRaw);
+                if ("stop".equals(v) || (v == null && recorder.running())) stopRecording(); else startRecording();
                 break;
             default: throw new IllegalArgumentException("unknown command " + name);
         }
@@ -358,14 +440,28 @@ final class Engine implements Web.Commands {
     /** Keeps the stream and the web server alive with the screen off or the phone locked. */
     volatile boolean backgroundStream = false;
 
+    /** Something must go on with the screen off: the foreground service is needed. */
+    boolean busy() { return monitor.active() || backgroundStream || recorder.running(); }
+
+    void startRecording() throws IOException {
+        recorder.start(recordRaw);
+        keepAlive(true);   // without it Android may freeze the app when the screen goes off and lose the video
+    }
+
+    void stopRecording() {
+        recorder.stop();
+        keepAlive(busy());
+    }
+
     void startMonitoring() {
+        th.frozen = false;
         monitor.start();
         keepAlive(true);
     }
 
     void stopMonitoring() {
         monitor.stop();
-        keepAlive(backgroundStream);
+        keepAlive(busy());
     }
 
     /**
@@ -438,13 +534,20 @@ final class Engine implements Web.Commands {
         }
     }
 
+    /** The address to open from another device: Wi-Fi, hotspot or Ethernet before a VPN, never the mobile network first. */
     static String ip() {
+        String vpn = null, other = null;
         try {
             for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces()))
-                for (InetAddress a : Collections.list(n.getInetAddresses()))
-                    if (!a.isLoopbackAddress() && a instanceof Inet4Address) return a.getHostAddress();
+                for (InetAddress a : Collections.list(n.getInetAddresses())) {
+                    if (a.isLoopbackAddress() || !(a instanceof Inet4Address)) continue;
+                    String name = n.getName();
+                    if (name.matches("(rmnet|r_rmnet|ccmni|clat|v4-|pdp|dummy).*")) other = a.getHostAddress();
+                    else if (name.matches("(tun|wg|ppp|tailscale).*")) vpn = a.getHostAddress();
+                    else return a.getHostAddress();
+                }
         } catch (Exception ignored) { }
-        return "<phone-ip>";
+        return vpn != null ? vpn : other != null ? other : "<phone-ip>";
     }
 
     // --- settings (SharedPreferences, shared by the phone and the web page) --------------
@@ -513,7 +616,7 @@ final class Engine implements Web.Commands {
             case "recordRaw": recordRaw = on(v); break;
             case "backgroundStream":
                 backgroundStream = on(v);
-                if (persist) keepAlive(backgroundStream || monitor.active());
+                if (persist) keepAlive(busy());
                 break;
             case "remoteControl": remoteControl = on(v); break;
             case "webPin":
@@ -549,16 +652,20 @@ final class Engine implements Web.Commands {
                 applySetting("emissivity", String.valueOf(Pro.materialEmissivity(m)), persist);
                 return;
             }
-            case "logInterval": monitor.intervalSec = (int) range(v, 1f, 3600f); break;
+            case "logInterval": monitor.interval((int) range(v, 1f, 3600f)); break;
             case "snapshotMin": monitor.snapshotMin = (int) range(v, 0f, 1440f); break;
             default: throw new IllegalArgumentException("unknown setting " + k);
         }
         if (persist) save(k, v);
     }
 
+    private final java.util.concurrent.atomic.AtomicBoolean pushQueued = new java.util.concurrent.atomic.AtomicBoolean();
+
     private void pushCorrections() {
         Tiny t = tiny;
-        if (t != null) cmdThread.execute(() -> {
+        // one queued push sends the newest values: typing "0.95" must not queue four rounds of camera commands
+        if (t != null && pushQueued.compareAndSet(false, true)) cmdThread.execute(() -> {
+            pushQueued.set(false);
             applyCorrections(t);
             try { emissivity = t.getTpd(Tiny.TPD_EMISSIVITY); } catch (IOException ignored) { }
         });
@@ -579,6 +686,8 @@ final class Engine implements Web.Commands {
     // --- photos ------------------------------------------------------------------------
 
     /** Saves the current view to the gallery and the radiometric frame next to the app's files. */
+    volatile android.net.Uri lastPhoto;   // gallery entry of the last photo, for sharing; null before Android 10
+
     String savePhoto() throws IOException {
         Bitmap b = th.freshBitmap(1500);
         if (b == null) throw new IllegalStateException("no image yet");
@@ -595,6 +704,7 @@ final class Engine implements Web.Commands {
             try (java.io.OutputStream o = ctx.getContentResolver().openOutputStream(uri)) {
                 b.compress(Bitmap.CompressFormat.JPEG, 92, o);
             }
+            lastPhoto = uri;
             return "Pictures/Emberglass/" + name + ".jpg + " + tiff;
         }
         File f = new File(dir(android.os.Environment.DIRECTORY_PICTURES), name + ".jpg");

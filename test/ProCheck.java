@@ -94,5 +94,12 @@ public class ProCheck {
             }
         }
         if (!"null".equals(Fmt.fixedOrNull(new StringBuilder(), Float.NaN, 3).toString())) throw new AssertionError("Fmt null");
+
+        // 32 frames of a wall at 20 C with one pixel reading 0.4 C high: only that pixel is corrected, the level stays
+        double[] sum = {640, 640, 652.8, 640};
+        float[] ff = new float[4];
+        Pro.flatField(sum, 32, ff);
+        for (int i = 0; i < 4; i++)
+            if (Math.abs(sum[i] / 32 - ff[i] - 20.1) > 1e-4) throw new AssertionError("flat field " + i + ": " + ff[i]);
     }
 }

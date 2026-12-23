@@ -291,6 +291,15 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 #toast { min-height: 1.5em; font-size: var(--text-sm); color: var(--color-error); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; } }
+/* browsers older than 2023, as on a retired tablet used as a display: the same colors in sRGB, and a viewer sized without container units */
+@supports not (color: oklch(0% 0 0)) { :root {
+  --color-error: #f47c70; --color-paper: #0f0415; --color-paper-2: #190d20; --color-paper-3: #24162c;
+  --color-ink: #f2ecf5; --color-ink-2: #d9d1dd; --color-muted: #a79dac; --color-rule: #41304b;
+  --color-accent: #f85200; --color-accent-2: #d5e51b; --color-accent-ink: #0f0415; --color-focus: #d5e51b;
+  --color-crt-r: #f92434; --color-crt-g: #4ee11b; --color-crt-b: #376eff; --color-crt-c: #00d1da;
+  --color-shade: #030104; --color-screen: #000001;
+} }
+@supports not (width: 1cqw) { .screenbox .screen { width: min(100%, calc(50vh * var(--ar))); } }
 </style>
 </head>
 <body>
@@ -330,7 +339,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
     <div class="capture">
       <button class="press press--ghost" id="photoBtn" aria-keyshortcuts="P">Photo</button>
       <button class="press" id="recBtn">Record</button>
-      <button class="press press--ghost" data-cmd="rotate">Rotate 90°</button>
+      <button class="press press--ghost" id="freezeBtn" data-cmd="freeze" aria-pressed="false" aria-keyshortcuts="H">Hold image</button>
     </div>
     <p class="alarm" id="alarm" role="alert"></p>
     <p class="meta" id="status"></p>
@@ -500,6 +509,187 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 
 <script>
 const $ = id => document.getElementById(id);
+
+// --- language: English in the page, Italian from this table (key = the English text, {0} {1} = values) ---
+const IT = {
+  "Live thermal view": "Vista termica dal vivo",
+  "Connecting": "Connessione",
+  "Live thermal image. Tap to measure a spot, hover to read any pixel.": "Immagine termica dal vivo. Tocca per misurare un punto, passa sopra per leggere ogni pixel.",
+  "Live thermal image. Tap to measure a spot.": "Immagine termica dal vivo. Tocca per misurare un punto.",
+  "Rec": "Reg",
+  "Clear areas": "Cancella aree",
+  "Full screen": "Schermo intero",
+  "Exit full screen": "Esci da schermo intero",
+  "Warming up": "Riscaldamento",
+  "The sensor calibrates itself for a few seconds.": "Il sensore si calibra da solo per qualche secondo.",
+  "Center": "Centro",
+  "Spot": "Punto",
+  "Photo": "Foto",
+  "Record": "Registra",
+  "Hold image": "Blocca immagine",
+  "On hold": "Bloccata",
+  "Live": "Dal vivo",
+  "Rotate 90°": "Ruota 90°",
+  "Camera controls": "Controlli della camera",
+  "Sections": "Sezioni",
+  "Measure": "Misura",
+  "Display": "Aspetto",
+  "Range": "Intervallo",
+  "High gain": "Guadagno alto",
+  "Low gain": "Guadagno basso",
+  "−15 to 150 °C": "da −15 a 150 °C",
+  "50 to 550 °C": "da 50 a 550 °C",
+  "Calibrate": "Calibrazione",
+  "Shutter FFC": "Otturatore FFC",
+  "Clear flat-field": "Annulla flat-field",
+  "Aim at a uniform wall first": "Prima inquadra una parete uniforme",
+  "Aim at a plain wall before flat-field.": "Inquadra una parete uniforme prima del flat-field.",
+  "Iron": "Ferro",
+  "Rainbow": "Arcobaleno",
+  "White hot": "Bianco caldo",
+  "Black hot": "Nero caldo",
+  "Arctic": "Artico",
+  "Medical": "Medica",
+  "Red hot spots": "Punti caldi in rosso",
+  "Measure areas": "Aree di misura",
+  "Draw areas": "Disegna aree",
+  "Draw areas, then drag on the image for a box or click for a point. Up to six.": "Disegna aree, poi trascina sull'immagine per un riquadro o clicca per un punto. Fino a sei.",
+  "Average": "Media",
+  "avg": "media",
+  "fRsi, surface RH": "fRsi, UR superficiale",
+  "ΔT, severity": "ΔT, gravità",
+  "Building diagnostics": "Diagnostica edilizia",
+  "Condensation and mold risk, fRsi": "Condensa e rischio muffa, fRsi",
+  "Ambient air (indoor),": "Aria ambiente (interna),",
+  "Indoor RH, %": "UR interna, %",
+  "Outdoor air,": "Aria esterna,",
+  "Set": "Imposta",
+  "Dew point": "Punto di rugiada",
+  "Mold limit": "Limite muffa",
+  "70% limit": "Limite 70%",
+  "fRsi needed": "fRsi richiesto",
+  "Coldest point, surface RH": "Punto più freddo, UR superficiale",
+  "Margin above dew point": "Margine sul punto di rugiada",
+  "Surface RH at the spot": "UR superficiale nel punto",
+  "Image at risk": "Immagine a rischio",
+  "fRsi, coldest point": "fRsi, punto più freddo",
+  "Blue pixels: condensation, below the dew point. Pink: mold risk, over 80% surface humidity (EN ISO 13788). Green: watch, over 70%. They only show when a surface is cold enough, which indoors is rare. fRsi needs at least": "Pixel blu: condensa, sotto il punto di rugiada. Rosa: rischio muffa, umidità superficiale oltre l'80% (EN ISO 13788). Verde: attenzione, oltre il 70%. Compaiono solo se una superficie è abbastanza fredda, cosa rara all'interno. fRsi richiede almeno",
+  "between inside and outside, steady for hours.": "tra interno ed esterno, stabili per ore.",
+  "Electrical inspection": "Ispezione elettrica",
+  "Rise of each area and severity": "Sovratemperatura di ogni area e gravità",
+  "Compare with": "Confronta con",
+  "area 1, similar part": "area 1, componente simile",
+  "ambient air": "aria ambiente",
+  "Rate alarm,": "Allarme di velocità,",
+  "Load, %": "Carico, %",
+  "Severity after NETA MTS Table 100.18. The full-load figure is an estimate, unreliable under 40% load. Ambient air is the field above.": "Gravità secondo NETA MTS Tabella 100.18. Il valore a pieno carico è una stima, poco affidabile sotto il 40% di carico. L'aria ambiente è il campo qui sopra.",
+  "Emissivity": "Emissività",
+  "emissivity": "emissività",
+  "sensor": "sensore",
+  "Material": "Materiale",
+  "Choose a material": "Scegli un materiale",
+  "Typical values; for critical work stick tape on the target and measure that.": "Valori tipici; per misure critiche attacca del nastro sull'oggetto e misura quello.",
+  "Monitoring": "Monitoraggio",
+  "Start monitoring": "Avvia monitoraggio",
+  "Stop monitoring": "Ferma monitoraggio",
+  "Every, s": "Ogni, s",
+  "Photo every, min": "Foto ogni, min",
+  "Save": "Salva",
+  "Logs max, min, center, spot and every area to a CSV on the phone, also with the screen off.": "Registra massima, minima, centro, punto e ogni area in un CSV sul telefono, anche a schermo spento.",
+  "Temperature over time": "Temperatura nel tempo",
+  "Download the log (CSV)": "Scarica il log (CSV)",
+  "Mark the hottest point": "Segna il punto più caldo",
+  "Mark the coldest point": "Segna il punto più freddo",
+  "Mark the center": "Segna il centro",
+  "Color scale bar": "Barra della scala colori",
+  "Detail-enhanced contrast": "Contrasto a dettaglio migliorato",
+  "Mirror the image": "Specchia l'immagine",
+  "Show °F": "Mostra °F",
+  "Alarm above the threshold": "Allarme sopra la soglia",
+  "Alarm threshold": "Soglia di allarme",
+  "Set threshold,": "Imposta soglia,",
+  "Denoise": "Riduzione rumore",
+  "Less denoise": "Meno riduzione",
+  "More denoise": "Più riduzione",
+  "Download snapshot (JPEG)": "Scarica istantanea (JPEG)",
+  "Download raw frame": "Scarica fotogramma raw",
+  "The PIN is missing or wrong: open the page again with the PIN.": "PIN mancante o errato: riapri la pagina con il PIN.",
+  "The phone did not accept the command.": "Il telefono non ha accettato il comando.",
+  "Command not confirmed: the phone did not answer in time.": "Comando non confermato: il telefono non ha risposto in tempo.",
+  "Command not sent: the phone is not reachable.": "Comando non inviato: il telefono non è raggiungibile.",
+  "PIN needed": "Serve il PIN",
+  "Signal lost": "Segnale perso",
+  "The phone is not reachable. Check it is on the same Wi-Fi and the app is open.": "Il telefono non è raggiungibile. Controlla che sia sulla stessa rete Wi-Fi e che l'app sia aperta.",
+  "Camera disconnected": "Camera scollegata",
+  "Plug the thermal camera into the phone.": "Collega la termocamera al telefono.",
+  "No camera": "Nessuna camera",
+  "Opening the USB camera.": "Apertura della camera USB.",
+  " risk": " rischio",
+  " ({0} at full load)": " ({0} a pieno carico)",
+  "reference": "riferimento",
+  "possible deficiency": "possibile difetto",
+  "probable deficiency": "difetto probabile",
+  "monitor, plan repair": "da monitorare, pianifica la riparazione",
+  "major, repair now": "grave, ripara subito",
+  "No areas yet: draw areas in the Measure tab.": "Nessuna area: disegnale nella scheda Misura.",
+  "Area 1 is the reference: draw a second area to measure.": "L'area 1 è il riferimento: disegna una seconda area da misurare.",
+  "Ambient air is missing: set it in the field above.": "Manca l'aria ambiente: impostala nel campo qui sopra.",
+  "Max now rising {0} per minute.": "La massima sale di {0} al minuto.",
+  "Condensation: {0} of the image is below the dew point.": "Condensa: il {0} dell'immagine è sotto il punto di rugiada.",
+  "Mold risk: {0} of the image is over 80% surface humidity.": "Rischio muffa: il {0} dell'immagine supera l'80% di umidità superficiale.",
+  "Watch: {0} of the image is over 70% surface humidity.": "Attenzione: il {0} dell'immagine supera il 70% di umidità superficiale.",
+  "No condensation or mold risk in the image.": "Nessun rischio di condensa o muffa nell'immagine.",
+  "The coldest point is below the required fRsi.": "Il punto più freddo è sotto l'fRsi richiesto.",
+  "The coldest point meets the required fRsi.": "Il punto più freddo rispetta l'fRsi richiesto.",
+  "No fRsi yet: set the ambient and outdoor air.": "fRsi non disponibile: imposta aria ambiente ed esterna.",
+  "Inside-outside difference under {0}: not reliable.": "Differenza interno-esterno sotto {0}: non affidabile.",
+  "Stop": "Ferma",
+  "Recording": "Registrazione",
+  "Video saved on the phone": "Video salvato sul telefono",
+  "Recording since {0}: {1} samples in {2}.": "In registrazione dal {0}: {1} campioni in {2}.",
+  "Last session: {0} samples in {1}.": "Ultima sessione: {0} campioni in {1}.",
+  "Alarm: the max is rising {0} per minute.": "Allarme: la massima sale di {0} al minuto.",
+  "Alarm: something is above {0}.": "Allarme: qualcosa supera {0}.",
+  "Offline": "Non in linea",
+  "Collecting the first samples.": "Raccolta dei primi campioni.",
+  "Start monitoring to record a trend.": "Avvia il monitoraggio per registrare un andamento.",
+  "Temperature over time: no data yet": "Temperatura nel tempo: ancora nessun dato",
+  "Temperature over the last {0}, {1} samples. Latest: ": "Temperatura negli ultimi {0}, {1} campioni. Più recenti: ",
+  "Rising": "In aumento",
+  "Alarm": "Allarme",
+  "condensation": "condensa",
+  "mold risk": "rischio muffa",
+  "humid surface (70%)": "superficie umida (70%)",
+  "no risk": "nessun rischio",
+  ": margin over the dew point {0}": ": margine sul punto di rugiada {0}",
+  "Photo saved on the phone": "Foto salvata sul telefono",
+  "Photo not taken": "Foto non scattata",
+  "Photo not taken: PIN needed": "Foto non scattata: serve il PIN",
+  "Photo not taken: the phone is not reachable": "Foto non scattata: il telefono non è raggiungibile",
+  "Matt paint 0.95": "Vernice opaca 0.95",
+  "Brick 0.93": "Mattone 0.93",
+  "Concrete 0.94": "Calcestruzzo 0.94",
+  "Plaster 0.91": "Intonaco 0.91",
+  "Wood 0.90": "Legno 0.90",
+  "Glass 0.92": "Vetro 0.92",
+  "Rubber 0.93": "Gomma 0.93",
+  "Insulating tape 0.95": "Nastro isolante 0.95",
+  "Skin 0.98": "Pelle 0.98",
+  "Water 0.96": "Acqua 0.96",
+  "Oxidised steel 0.80": "Acciaio ossidato 0.80",
+  "Oxidised copper 0.65": "Rame ossidato 0.65",
+  "Stainless steel 0.16": "Acciaio inox 0.16",
+  "Oxidised aluminium 0.30": "Alluminio ossidato 0.30",
+};
+const LANG = /^it\b/i.test(navigator.language || '') ? IT : null;
+const T = (s, ...a) => ((LANG && LANG[s]) || s).replace(/\{(\d)\}/g, (_, i) => a[i]);
+if (LANG) {
+  document.documentElement.lang = 'it';
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n; (n = w.nextNode());) { const k = n.data.trim(); if (k && LANG[k]) n.data = n.data.replace(k, () => LANG[k]); }
+  for (const n of document.querySelectorAll('[aria-label],[title],[alt]'))
+    for (const a of ['aria-label', 'title', 'alt']) if (LANG[n.getAttribute(a)]) n.setAttribute(a, LANG[n.getAttribute(a)]);
+}
 let state = { denoise: 1 };
 let unitF = false, offline = false, wasRecording = false, regionCount = 0;
 // a PIN set on the phone travels as ?pin= on every request
@@ -536,7 +726,7 @@ async function getJSON(u, ms) {
     let body = null;
     try { body = parseJSON(text); } catch (e) { /* not JSON: the PIN page or a proxy error */ }
     if (body === null || typeof body !== 'object') {
-      const err = new Error(r.status === 401 ? 'The PIN is missing or wrong: open the page again with the PIN.' : 'HTTP ' + r.status);
+      const err = new Error(r.status === 401 ? T('The PIN is missing or wrong: open the page again with the PIN.') : 'HTTP ' + r.status);
       err.status = r.status;
       throw err;
     }
@@ -548,12 +738,12 @@ async function cmd(q, btn) {
   if (btn) btn.setAttribute('aria-busy', 'true');
   try {
     const r = await getJSON('cmd?name=' + q, 8000);
-    setText($('toast'), r.ok ? '' : (r.error || 'The phone did not accept the command.'));
+    setText($('toast'), r.ok ? '' : (r.error || T('The phone did not accept the command.')));
     return r;
   } catch (e) {
     setText($('toast'), e.status === 401 ? e.message
-      : e.name === 'AbortError' ? 'Command not confirmed: the phone did not answer in time.'
-      : 'Command not sent: the phone is not reachable.');
+      : e.name === 'AbortError' ? T('Command not confirmed: the phone did not answer in time.')
+      : T('Command not sent: the phone is not reachable.'));
   } finally {
     if (btn) btn.removeAttribute('aria-busy');
   }
@@ -662,17 +852,18 @@ document.addEventListener('visibilitychange', () => {
 function show(screenState, head, text, liveText) {
   $('screen').dataset.state = screenState;
   $('live').dataset.state = screenState === 'live' ? 'live' : screenState === 'error' ? 'error' : 'loading';
-  setText($('liveText'), liveText);
+  setText($('liveText'), T(liveText));
   if (screenState !== 'live') setText($('fps'), '');
-  if (head) { setText($('noticeHead'), head); setText($('noticeText'), text); }
+  if (head) { setText($('noticeHead'), T(head)); setText($('noticeText'), T(text)); }
   if (screenState !== 'live') ['max', 'min', 'center', 'spot'].forEach(id => setText($(id), '--'));
 }
 
 // --- status poll ------------------------------------------------------------------------
 async function poll() {
-  let s = null;
+  // every WebSocket frame carries the same status: ask for it only when no frames come
+  let s = glOn && !offline ? GL.status() : null;
   try {
-    s = await getJSON('temps', 5000);
+    if (!s) s = await getJSON('temps', 5000);
   } catch (e) {
     offline = true;
     if (e.status === 401) show('error', 'PIN needed', e.message, 'PIN needed');
@@ -707,8 +898,8 @@ function render(s) {
   document.querySelectorAll('.col-e').forEach(c => c.hidden = !E.on);
   const rows = regions.map((r, i) => {
     const cells = [String(i + 1), f(r.min), f(r.max), f(r.avg)];
-    cells.push((num(r.fRsi) ? r.fRsi.toFixed(2) + (num(B.fRsiReq) && r.fRsi < B.fRsiReq ? ' risk' : '') : '--') + (num(r.rh) ? ', ' + rhp(r.rh) : ''));
-    cells.push(r.severity !== undefined && r.severity !== null ? fd(r.dT) + (E.load < 100 && num(r.dTload) ? ' (' + fd(r.dTload) + ' at full load)' : '') + ', ' + (r.severityText || '') : E.on && !E.vsAmbient && i === 0 ? 'reference' : '--');
+    cells.push((num(r.fRsi) ? r.fRsi.toFixed(2) + (num(B.fRsiReq) && r.fRsi < B.fRsiReq ? T(' risk') : '') : '--') + (num(r.rh) ? ', ' + rhp(r.rh) : ''));
+    cells.push(r.severity !== undefined && r.severity !== null ? fd(r.dT) + (E.load < 100 && num(r.dTload) ? T(' ({0} at full load)', fd(r.dTload)) : '') + ', ' + T(r.severityText || '') : E.on && !E.vsAmbient && i === 0 ? T('reference') : '--');
     return { cells, sev: r.severity !== undefined && r.severity !== null ? 'sev-' + r.severity : '' };
   });
   // rebuild the table only when something changed, so a screen reader keeps its place
@@ -730,15 +921,15 @@ function render(s) {
   setInput('airC', f(B.airC)); setInput('outC', f(B.outC));
   setInput('rh', num(B.rh) ? B.rh : '');
   setInput('load', num(E.load) ? E.load : '');
-  const elecMsg = !E.on ? '' : !regions.length ? 'No areas yet: draw areas in the Measure tab.'
-    : !E.vsAmbient && regions.length < 2 ? 'Area 1 is the reference: draw a second area to measure.'
-    : E.vsAmbient && !num(B.airC) ? 'Ambient air is missing: set it in the field above.' : '';
+  const elecMsg = !E.on ? '' : !regions.length ? T('No areas yet: draw areas in the Measure tab.')
+    : !E.vsAmbient && regions.length < 2 ? T('Area 1 is the reference: draw a second area to measure.')
+    : E.vsAmbient && !num(B.airC) ? T('Ambient air is missing: set it in the field above.') : '';
   setText($('elecStatus'), elecMsg); $('elecStatus').hidden = !elecMsg;
   if (document.activeElement !== $('elecRef')) $('elecRef').value = E.vsAmbient ? 'ambient' : 'area1';
   setInput('rateAlarm', fd(s.rateAlarm));
   const corr = s.corrections || {};
   if (num(corr.emissivity)) setInput('ems', corr.emissivity.toFixed(2));
-  setText($('rateNow'), s.rateAlarm > 0 && num(s.rate) ? 'Max now rising ' + fd(s.rate) + unit() + ' per minute.' : '');
+  setText($('rateNow'), s.rateAlarm > 0 && num(s.rate) ? T('Max now rising {0} per minute.', fd(s.rate) + unit()) : '');
   const live = !s.warming && s.frames > 0;
   $('buildingResults').hidden = !B.on;
   document.querySelectorAll('#buildingResults [data-live]').forEach(d => d.hidden = !live);
@@ -757,38 +948,40 @@ function render(s) {
     setText($('riskShare'), pct(B.watchShare));
     setText($('fRsiMin'), num(B.fRsiMin) ? B.fRsiMin.toFixed(2) : '--');
     const risk = num(B.fRsiMin) && num(B.fRsiReq) && B.fRsiMin < B.fRsiReq;
-    const [level, head] = B.dewShare > 0 ? ['risk', 'Condensation: ' + pct(B.dewShare) + ' of the image is below the dew point.']
-      : B.moldShare > 0 ? ['risk', 'Mold risk: ' + pct(B.moldShare) + ' of the image is over 80% surface humidity.']
-      : B.watchShare > 0 ? ['watch', 'Watch: ' + pct(B.watchShare) + ' of the image is over 70% surface humidity.']
-      : ['ok', 'No condensation or mold risk in the image.'];
+    const [level, head] = B.dewShare > 0 ? ['risk', T('Condensation: {0} of the image is below the dew point.', pct(B.dewShare))]
+      : B.moldShare > 0 ? ['risk', T('Mold risk: {0} of the image is over 80% surface humidity.', pct(B.moldShare))]
+      : B.watchShare > 0 ? ['watch', T('Watch: {0} of the image is over 70% surface humidity.', pct(B.watchShare))]
+      : ['ok', T('No condensation or mold risk in the image.')];
     $('verdict').dataset.level = level === 'ok' && risk ? 'risk' : level;
-    setText($('verdict'), head + (risk ? ' The coldest point is below the required fRsi.'
-      : num(B.fRsiMin) ? ' The coldest point meets the required fRsi.' : ' No fRsi yet: set the ambient and outdoor air.')
-      + (B.valid ? '' : ' Inside-outside difference under ' + (unitF ? 18 : 10) + unit() + ': not reliable.'));
+    setText($('verdict'), head + ' ' + (risk ? T('The coldest point is below the required fRsi.')
+      : num(B.fRsiMin) ? T('The coldest point meets the required fRsi.') : T('No fRsi yet: set the ambient and outdoor air.'))
+      + (B.valid ? '' : ' ' + T('Inside-outside difference under {0}: not reliable.', (unitF ? 18 : 10) + unit())));
   }
   const rec = s.recording || {}, secs = Math.max(0, rec.seconds | 0);
-  setText($('recBtn'), rec.on ? 'Stop ' + Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0') : 'Record');
+  setText($('recBtn'), rec.on ? T('Stop') + ' ' + Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0') : T('Record'));
   setAttr($('recBtn'), 'aria-pressed', !!rec.on);
   $('recDot').hidden = !rec.on;
-  if (rec.on && !wasRecording) snack('Recording' + (rec.codec ? ', ' + rec.codec : ''));
-  if (!rec.on && wasRecording) snack('Video saved on the phone');
+  if (rec.on && !wasRecording) snack(T('Recording') + (rec.codec ? ', ' + rec.codec : ''));
+  if (!rec.on && wasRecording) snack(T('Video saved on the phone'));
   wasRecording = !!rec.on;
   const m = s.monitor || {};
-  setText($('monitorBtn'), m.active ? 'Stop monitoring' : 'Start monitoring');
+  setText($('monitorBtn'), m.active ? T('Stop monitoring') : T('Start monitoring'));
+  setAttr($('freezeBtn'), 'aria-pressed', !!s.frozen);
+  $('freezeBtn').disabled = !!m.active;
   setInput('logInterval', m.intervalSec);
   setInput('snapshotMin', m.snapshotMin);
   setText($('monitorInfo'), m.active
-    ? 'Recording since ' + (m.startMs ? new Date(m.startMs).toLocaleString() : 'now') + ': ' + (m.rows | 0) + ' samples in ' + m.file + '.'
-    : (m.rows ? 'Last session: ' + m.rows + ' samples in ' + m.file + '.' : 'Logs max, min, center, spot and every area to a CSV on the phone, also with the screen off.'));
+    ? T('Recording since {0}: {1} samples in {2}.', new Date(m.startMs).toLocaleString(), m.rows | 0, m.file)
+    : m.rows ? T('Last session: {0} samples in {1}.', m.rows, m.file) : T('Logs max, min, center, spot and every area to a CSV on the phone, also with the screen off.'));
   if (regionCount !== regions.length) { regionCount = regions.length; drawChart(); }
   $('screen').dataset.alarm = !!s.alarm;
-  setText($('alarm'), !s.alarm ? '' : s.rateHigh ? 'Alarm: the max is rising ' + fd(s.rate) + unit() + ' per minute.'
-    : 'Alarm: something is above ' + f(set.alarmC) + unit() + '.');
+  setText($('alarm'), !s.alarm ? '' : s.rateHigh ? T('Alarm: the max is rising {0} per minute.', fd(s.rate) + unit())
+    : T('Alarm: something is above {0}.', f(set.alarmC) + unit()));
   if (s.phase === 'disconnected') show('empty', 'Camera disconnected', 'Plug the thermal camera into the phone.', 'No camera');
   else if (s.phase === 'connecting') show('loading', 'Connecting', 'Opening the USB camera.', 'Connecting');
   else if (!live) show('loading', 'Warming up', 'The sensor calibrates itself for a few seconds.', 'Warming up');
   else {
-    show('live', null, null, 'Live');
+    show('live', null, null, s.frozen ? 'On hold' : 'Live');
     setText($('fps'), num(s.fps) ? ', ' + s.fps.toFixed(0) + ' fps' : '');
     setText($('max'), f(s.max)); setText($('min'), f(s.min));
     setText($('center'), f(s.center)); setText($('spot'), f(s.spot));
@@ -796,8 +989,8 @@ function render(s) {
   }
   const parts = [];
   if (s.status) parts.push(s.status);
-  if (s.emissivity !== null && s.emissivity !== undefined) parts.push('emissivity ' + s.emissivity);
-  if (s.sensorVtemp >= 0) parts.push('sensor ' + s.sensorVtemp);
+  if (s.emissivity !== null && s.emissivity !== undefined) parts.push(T('emissivity') + ' ' + s.emissivity);
+  if (s.sensorVtemp >= 0) parts.push(T('sensor') + ' ' + s.sensorVtemp);
   if (s.serial) parts.push('SN ' + s.serial);
   setText($('status'), parts.join(', '));
   setAttr($('gainHigh'), 'aria-pressed', s.gain === 'high');
@@ -815,7 +1008,7 @@ const snack = text => { const n = $('snack'); setText(n, text); n.hidden = false
 
 // --- trend chart ----------------------------------------------------------------------
 let samples = [], events = [], since = 0, startMs = 0;
-const NAMES = ['Max', 'Min', 'Area 1', 'Area 2', 'Area 3', 'Area 4', 'Area 5', 'Area 6'];
+const NAMES = ['Max', 'Min', 'Area 1', 'Area 2', 'Area 3', 'Area 4', 'Area 5', 'Area 6'].map(s => T(s));
 const COL = k => k < 2 ? k + 1 : k + 3;   // sample columns: t, max, min, center, spot, r1..r6
 const svgNS = 'http://www.w3.org/2000/svg';
 const el = (n, a) => { const x = document.createElementNS(svgNS, n); for (const k in a) x.setAttribute(k, a[k]); return x; };
@@ -835,6 +1028,7 @@ async function history() {
     for (const x of h.events || []) if (Array.isArray(x) && num(x[0])) events.push(x);
     if (samples.length) since = samples[samples.length - 1][0];
     if (events.length) since = Math.max(since, events[events.length - 1][0]);
+    if (samples.length || events.length) since = Math.max(since, 0.05);   // 0 asks for everything again
     drawChart();
   } catch (e) { /* poll() reports the connection */ }
   finally { setTimeout(history, again); }
@@ -851,8 +1045,8 @@ function drawChart() {
   let lo = Infinity, hi = -Infinity;
   for (const s of samples) for (let k = 0; k < series; k++) { const v = s[COL(k)]; if (num(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
   if (samples.length < 2 || !isFinite(lo)) {
-    svg.append(Object.assign(el('text', { x: L, y: H / 2, class: 'empty' }), { textContent: startMs ? 'Collecting the first samples.' : 'Start monitoring to record a trend.' }));
-    svg.setAttribute('aria-label', 'Temperature over time: no data yet');
+    svg.append(Object.assign(el('text', { x: L, y: H / 2, class: 'empty' }), { textContent: T(startMs ? 'Collecting the first samples.' : 'Start monitoring to record a trend.') }));
+    svg.setAttribute('aria-label', T('Temperature over time: no data yet'));
     $('legend').replaceChildren();
     geo = null;
     return;
@@ -870,17 +1064,24 @@ function drawChart() {
   for (const [t] of events) if (t >= t0 && t <= t1) svg.append(el('line', { x1: X(t), x2: X(t), y1: T, y2: H - B, class: 'event' }));
   for (let k = 0; k < series; k++) {
     let d = '', pen = false;
+    // a long session has far more samples than pixels: per pixel column keep its lowest and highest, so no peak is lost
+    let col = -1, low = null, high = null;
+    const put = s => { d += (pen ? 'L' : 'M') + X(s[0]).toFixed(1) + ' ' + Y(s[COL(k)]).toFixed(1); pen = true; };
+    const flush = () => { if (low) { put(low[0] <= high[0] ? low : high); if (low !== high) put(low[0] <= high[0] ? high : low); } low = high = null; };
     for (const s of samples) {
       const v = s[COL(k)];
-      if (!num(v)) { pen = false; continue; }
-      d += (pen ? 'L' : 'M') + X(s[0]).toFixed(1) + ' ' + Y(v).toFixed(1);
-      pen = true;
+      if (!num(v)) { flush(); pen = false; continue; }
+      const c = X(s[0]) | 0;
+      if (c !== col) { flush(); col = c; }
+      if (!low || v < low[COL(k)]) low = s;
+      if (!high || v > high[COL(k)]) high = s;
     }
+    flush();
     if (d) svg.append(el('path', { d, class: 'line', stroke: 'var(--series-' + (k + 1) + ')' }));
   }
   svg.append(el('line', { id: 'cross', x1: 0, x2: 0, y1: T, y2: H - B, class: 'cross', visibility: 'hidden' }));
   const lastS = samples[samples.length - 1];
-  svg.setAttribute('aria-label', 'Temperature over the last ' + spanText + ', ' + samples.length + ' samples. Latest: '
+  svg.setAttribute('aria-label', T('Temperature over the last {0}, {1} samples. Latest: ', spanText, samples.length)
     + Array.from({ length: series }, (_, k) => NAMES[k] + ' ' + f(lastS[COL(k)])).join(', ') + unit() + '.');
   $('legend').replaceChildren(...Array.from({ length: series }, (_, k) => {
     const sp = document.createElement('span'), i = document.createElement('i');
@@ -1045,6 +1246,7 @@ void main() {
     };
     if (s.warming || !s.frames) return;
     const set = s.settings || {}, B = s.building || {};
+    if (set.scaleBar && num(s.viewLo) && num(s.viewHi)) scaleBar(s, z, pill);
     if (set.markMax) mark(s.maxX, s.maxY, '#ff5a4a', f(s.max) + unit());
     if (set.markMin) mark(s.minX, s.minY, '#38d5ff', f(s.min) + unit());
     if (set.markCenter) mark(128, 96, '#ffffff', f(s.center) + unit());
@@ -1055,16 +1257,31 @@ void main() {
       C.lineWidth = z(2); C.strokeStyle = '#fff';
       if (r.w === 1 && r.h === 1) { C.beginPath(); C.arc(x, y, z(9), 0, 7); C.stroke(); }
       else C.strokeRect(x, y, w, h);
-      if (r.max !== undefined) pill((i + 1) + '  max ' + f(r.max) + unit() + (r.w > 1 ? '  avg ' + f(r.avg) + unit() : ''), x + z(2), y > z(34) ? y - z(8) : y + h + z(28), '#fff');
+      if (r.max !== undefined) pill((i + 1) + '  max ' + f(r.max) + unit() + (r.w > 1 ? '  ' + T('avg') + ' ' + f(r.avg) + unit() : ''), x + z(2), y > z(34) ? y - z(8) : y + h + z(28), '#fff');
     });
-    if (s.alarm) pill(s.rateHigh ? 'Rising ' + fd(s.rate) + unit() + '/min' : 'Alarm', z(10), ov.height - z(14), '#d5e51b');   // max/min are in the readings
+    if (s.alarm) pill(s.rateHigh ? T('Rising') + ' ' + fd(s.rate) + unit() + '/min' : T('Alarm'), z(10), ov.height - z(14), '#d5e51b');   // max/min are in the readings
     if (B.on) {
       let n = 0;
-      for (const [share, text, color] of [[B.dewShare, 'condensation <= ' + f(B.dewC), '#1f8bff'], [B.moldShare, 'mold risk <= ' + f(B.moldC), '#ff4fd0'],
-        [B.watchShare, 'humid surface (70%) <= ' + f(B.watchC), '#14d9a5']])
+      for (const [share, text, color] of [[B.dewShare, T('condensation') + ' <= ' + f(B.dewC), '#1f8bff'], [B.moldShare, T('mold risk') + ' <= ' + f(B.moldC), '#ff4fd0'],
+        [B.watchShare, T('humid surface (70%)') + ' <= ' + f(B.watchC), '#14d9a5']])
         if (share > 0) pill(text + unit() + ': ' + pct(share), z(10), z(30 + 32 * n++), color);
-      if (!n) pill('no risk' + (num(B.dewMargin) ? ': coldest point ' + fd(B.dewMargin) + unit() + ' above dew point' : ''), z(10), z(30), '#fff');
+      if (!n) pill(T('no risk') + (num(B.dewMargin) ? T(': margin over the dew point {0}', fd(B.dewMargin) + unit()) : ''), z(10), z(30), '#fff');
     }
+  }
+
+  // color legend on the right edge, through the same contrast curve as the image
+  function scaleBar(s, z, pill) {
+    const { lut, curve } = last, set = s.settings, dpr = window.devicePixelRatio || 1;
+    const x = ov.width - z(30), y0 = 68 * dpr, y1 = ov.height - z(30), span = Math.max(s.viewHi - s.viewLo, 0.5);   // below the full screen button
+    if (y1 - y0 < z(60)) return;
+    for (let y = Math.ceil(y0); y < y1; y++) {
+      const g = 1 - (y - y0) / (y1 - y0), i = Math.max(0, Math.min(255, Math.round(s.viewEq ? curve[Math.min(511, g * 512 | 0)] : g * 255))) * 3;
+      C.fillStyle = set.alarmOn && s.viewLo + g * span >= set.alarmC ? '#d5e51b' : `rgb(${lut[i]},${lut[i + 1]},${lut[i + 2]})`;
+      C.fillRect(x, y, z(16), 1);
+    }
+    C.lineWidth = Math.max(1, z(1)); C.strokeStyle = '#fff'; C.strokeRect(x, y0, z(16), y1 - y0);
+    C.font = `700 ${z(22)}px ui-sans-serif, system-ui, sans-serif`;
+    for (const [v, y] of [[s.viewHi, y0 + z(16)], [s.viewLo, y1]]) { const t = f(v) + unit(); pill(t, x - z(12) - C.measureText(t).width, y, '#fff'); }
   }
 
   // hover: the real temperature of any pixel, from the radiometric data
@@ -1089,6 +1306,7 @@ void main() {
     try { init(); schedule(); } catch (e) { console.warn('WebGL not restored, using MJPEG:', e); fallback(); }
   });
 
+  let lastDecoded = 0;
   let ws = null, timer = 0, fails = 0, everFrame = false, lastMsg = 0, seq = 0, shown = 0;
   function drop() {
     if (!ws) return;
@@ -1132,6 +1350,7 @@ void main() {
         if (!(s.outW > 0 && s.outH > 0)) return;
         last = { s, temps, lut, curve };
         everFrame = true; fails = 0;
+        lastDecoded = performance.now();
         unitF = !!(s.settings && s.settings.fahrenheit);
         schedule();
       } catch (err) { console.warn('frame skipped:', err); }
@@ -1154,6 +1373,8 @@ void main() {
     pause() { clearTimeout(timer); timer = 0; drop(); },
     // the phone says it is live but no frame came for a while: the socket is a zombie (e.g. after a Wi-Fi switch)
     watch() { if (ws && ws.readyState === 1 && performance.now() - lastMsg > 6000) { lastMsg = performance.now(); connect(); } },
+    /** The status of the newest frame, or null when it is not fresh. */
+    status() { return last && ws && performance.now() - lastDecoded < 1000 ? last.s : null; },
     canvas,
   };
 })();
@@ -1186,8 +1407,8 @@ $('photoBtn').onclick = async e => {
   if (b.getAttribute('aria-busy') === 'true') return;   // one photo at a time
   b.setAttribute('aria-busy', 'true');
   fl.classList.remove('on'); void fl.offsetWidth; fl.classList.add('on');   // restart the flash
-  try { const r = await getJSON('cmd?name=photo', 15000); snack(r.ok ? 'Photo saved on the phone' : r.error || 'Photo not taken'); }
-  catch (x) { snack(x.status === 401 ? 'Photo not taken: PIN needed' : 'Photo not taken: the phone is not reachable'); }
+  try { const r = await getJSON('cmd?name=photo', 15000); snack(r.ok ? T('Photo saved on the phone') : r.error || T('Photo not taken')); }
+  catch (x) { snack(T(x.status === 401 ? 'Photo not taken: PIN needed' : 'Photo not taken: the phone is not reachable')); }
   finally { b.removeAttribute('aria-busy'); }
 };
 $('recBtn').onclick = e => cmd('record', e.currentTarget);
@@ -1204,17 +1425,18 @@ const toggleFullscreen = () => {
 if (document.fullscreenEnabled || document.webkitFullscreenEnabled) {
   $('fsBtn').hidden = false;
   $('fsBtn').onclick = toggleFullscreen;
-  const fsSync = () => { const on = !!fsEl(); setAttr($('fsBtn'), 'aria-pressed', on); setText($('fsBtn'), on ? 'Exit full screen' : 'Full screen'); };
+  const fsSync = () => { const on = !!fsEl(); setAttr($('fsBtn'), 'aria-pressed', on); setText($('fsBtn'), T(on ? 'Exit full screen' : 'Full screen')); };
   document.addEventListener('fullscreenchange', fsSync);
   document.addEventListener('webkitfullscreenchange', fsSync);
 }
-// keyboard: F full screen, P photo, D draw areas, Esc stops drawing
+// keyboard: F full screen, P photo, H hold, D draw areas, Esc stops drawing
 document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.isComposing) return;
   if (e.target.closest && e.target.closest('input, select, textarea, [contenteditable]')) return;
   const k = e.key.toLowerCase();
   if (k === 'f' && !$('fsBtn').hidden) { e.preventDefault(); toggleFullscreen(); }
   else if (k === 'p') { e.preventDefault(); $('photoBtn').click(); }
+  else if (k === 'h') { e.preventDefault(); $('freezeBtn').click(); }
   else if (k === 'd') { e.preventDefault(); $('drawAreas').click(); }
   else if (e.key === 'Escape' && drawing) { $('drawAreas').click(); tapCancel(); }
 });

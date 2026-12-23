@@ -146,8 +146,13 @@ final class Thermal {
     private final ByteBuffer work = ByteBuffer.allocateDirect(W * H * 2 * 2).order(ByteOrder.LITTLE_ENDIAN);
     private boolean hasPending;
     private Thread worker;
+    /** When the last frame arrived (nanoTime), 0 before the first. */
+    long lastFrameNs() { return camLastNs; }
+
+    /** Hold: new camera frames are ignored and the held one can still be measured, recolored and saved. */
+    volatile boolean frozen;
     volatile float camFps;   // frames arriving from the camera
-    private long camLastNs;
+    private volatile long camLastNs;
 
     /** Called by the USB reader (or the replay) for every frame; never blocks on processing. */
     void submit(ByteBuffer frame) {
@@ -219,7 +224,9 @@ final class Thermal {
     volatile float min, max, center, spot;
     volatile int minI, maxI;
     volatile float fps;
-    volatile boolean alarm;   // max >= alarmC while the alarm is on
+    volatile boolean alarm;   // max over alarmC while that alarm is on, or rising too fast
+    volatile boolean over;    // the first of the two
+    volatile Runnable onAlarm;   // called on the processing thread when an alarm starts
     volatile Bitmap bitmap;
     volatile byte[] jpeg;
     final Object frameLock = new Object();
@@ -238,14 +245,17 @@ final class Thermal {
     // flat-field requests are applied by the processing thread, which owns ffSum and ff
     private volatile int ffRequest;   // 1 = start, 2 = clear
 
-    void startFlatField() { ffRequest = 1; }
+    void startFlatField() {
+        frozen = false;   // it averages 32 live frames, not 32 times the held one
+        ffRequest = 1;
+    }
 
     void clearFlatField() { ffRequest = 2; }
 
     void onFrame(ByteBuffer frame) {
         ShortBuffer s = frame.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer();
         s.position(W * H);   // bottom half
-        synchronized (frameLock) {
+        if (!frozen) synchronized (frameLock) {
             s.get(raw);
         }
 
@@ -264,7 +274,7 @@ final class Thermal {
         warming = flat;
         if (flat) return;
 
-        if (streamReset) { streamReset = false; lo = Float.NaN; eqReady = false; }
+        if (streamReset) { streamReset = false; lo = Float.NaN; eqReady = false; rateN = 0; }
         float a = new float[]{0f, 0.3f, 0.5f, 0.7f}[Math.max(0, Math.min(3, denoise))];
         boolean reset = Float.isNaN(lo);
         for (int i = 0; i < t.length; i++) {
@@ -280,12 +290,7 @@ final class Thermal {
         }
         if (flatFieldLeft > 0) {
             for (int i = 0; i < t.length; i++) ffSum[i] += t[i];
-            if (--flatFieldLeft == 0) {
-                double mean = 0;
-                for (double v : ffSum) mean += v;
-                mean /= ffSum.length;
-                for (int i = 0; i < ff.length; i++) ff[i] = (float) (ffSum[i] / 32 - mean);
-            }
+            if (--flatFieldLeft == 0) Pro.flatField(ffSum, 32, ff);
         }
 
         float mn = Float.MAX_VALUE, mx = -Float.MAX_VALUE;
@@ -296,8 +301,13 @@ final class Thermal {
             if (v > mx) { mx = v; mxI = i; }
         }
         min = mn; max = mx; minI = mnI; maxI = mxI;
-        updateRate(mx);
-        alarm = (alarmOn && mx >= alarmC) || rateHigh;
+        if (!frozen) updateRate(mx);
+        // half a degree of hysteresis: noise around the threshold is one alarm, not dozens
+        boolean was = alarm;
+        over = alarmOn && mx >= alarmC - (over ? 0.5f : 0);
+        alarm = over || rateHigh;
+        Runnable raised = onAlarm;
+        if (alarm && !was && raised != null) raised.run();
         // snapshot: the UI/web threads may add or remove regions meanwhile (size() + iteration could disagree
         // and leave null entries that analyse() and the UIs would trip over)
         int[][] regs = regions.toArray(new int[0][]);
@@ -366,15 +376,19 @@ final class Thermal {
 
     volatile long published;
 
+    /** Texts drawn over the image, in the system language (Engine sets them): alarm, rising, condensation, mold, humid, no risk, average. */
+    volatile String[] words = {"ALARM", "RISING", "condensation", "mold risk", "humid surface (70%)", "no risk: margin over the dew point", "avg"};
+    volatile String[] severity = Pro.SEVERITY;
+
     /** Source state, for the screens: disconnected, connecting, warming or live. */
     volatile String phase = "connecting";
 
-    /** Shown over the image while there is no live picture. */
-    String notice() {
+    /** String resource shown over the image while there is no live picture, or 0. */
+    int notice() {
         switch (phase) {
-            case "disconnected": return "Camera disconnected";
-            case "connecting": return "Connecting to the camera...";
-            default: return warming || published == 0 ? "Warming up..." : null;
+            case "disconnected": return R.string.notice_disconnected;
+            case "connecting": return R.string.notice_connecting;
+            default: return warming || published == 0 ? R.string.warming_up : 0;
         }
     }
 
@@ -382,6 +396,9 @@ final class Thermal {
     void resetStream(String newPhase) {
         synchronized (frameLock) {
             phase = newPhase;
+            frozen = false;
+            alarm = over = rateHigh = false;   // no camera, no alarm
+            jpeg = null;
             warming = true;
             published = 0;
             streamReset = true;   // applied by the processing thread at its next frame, never mid-frame
@@ -503,6 +520,10 @@ final class Thermal {
     }
 
     private final Overlay overlay = new Overlay(this);
+    // composite scratch, reused for every frame (processing thread only)
+    private final Bitmap small = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+    private final android.graphics.Matrix toImage = new android.graphics.Matrix();
+    private final Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG);
 
     /** Composite image (palette + overlays) for the web MJPEG, photos and video; scale adapts to the phone. */
     private void render() {
@@ -526,20 +547,17 @@ final class Thermal {
             int k = (int) index(v);
             px[i] = lut[k < 0 ? 0 : k > 255 ? 255 : k];
         }
-        Bitmap small = Bitmap.createBitmap(px, W, H, Bitmap.Config.ARGB_8888);
-        int q = quarter();
-        if (q != 0 || mirror) {
-            android.graphics.Matrix m = new android.graphics.Matrix();
-            if (mirror) m.postScale(-1, 1, W / 2f, H / 2f);
-            m.postRotate(90 * q);
-            Bitmap turned = Bitmap.createBitmap(small, 0, 0, W, H, m, false);
-            small.recycle();
-            small = turned;
-        }
-        int sc = SCALE, ow = outW(), oh = outH();
-        Bitmap b = Bitmap.createScaledBitmap(small, ow * sc, oh * sc, true);
-        small.recycle();
-        overlay.draw(new Canvas(b), sc, 0, 0);
+        small.setPixels(px, 0, W, 0, 0, W, H);
+        int sc = SCALE, q = quarter(), ow = q % 2 == 0 ? W : H, oh = q % 2 == 0 ? H : W;
+        Bitmap b = Bitmap.createBitmap(ow * sc, oh * sc, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(b);
+        toImage.setTranslate(-W / 2f, -H / 2f);   // mirror, turn and scale in one draw
+        if (mirror) toImage.postScale(-1, 1);
+        toImage.postRotate(90 * q);
+        toImage.postScale(sc, sc);
+        toImage.postTranslate(ow * sc / 2f, oh * sc / 2f);
+        cv.drawBitmap(small, toImage, smooth);
+        overlay.draw(cv, sc, 0, 0);
         byte[] j = null;
         if (System.nanoTime() < jpegUntil) {
             ByteArrayOutputStream out = new ByteArrayOutputStream(96 * 1024);
@@ -561,7 +579,7 @@ final class Thermal {
             a.add(String.format(Locale.US, "RH %.0f%%", st[6]) + (Float.isNaN(st[3]) ? "" : String.format(Locale.US, "  fRsi %.2f", st[3])));
         if (elecOn && st[5] >= 0) {
             a.add("ΔT " + delta(st[4]) + (loadPct < 100 ? ", full load ~" + delta(st[7]) : ""));
-            a.add(Pro.SEVERITY[(int) st[5]]);
+            a.add(severity[(int) st[5]]);
         }
         return a;
     }
@@ -593,6 +611,7 @@ final class Thermal {
                 .append(",\"outW\":").append(outW()).append(",\"outH\":").append(outH())
                 .append(",\"equalize\":").append(equalize).append(",\"flatField\":").append(flatFieldLeft > 0)
                 .append(",\"frames\":").append(frames)
+                .append(",\"frozen\":").append(frozen)
                 .append(",\"alarm\":").append(alarm).append(",\"settings\":{\"markMax\":").append(markMax)
                 .append(",\"markMin\":").append(markMin).append(",\"markCenter\":").append(markCenter)
                 .append(",\"markSpot\":").append(markSpot).append(",\"scaleBar\":").append(scaleBar)

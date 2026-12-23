@@ -69,4 +69,12 @@ final class Pro {
             "Oxidised steel 0.80", "Oxidised copper 0.65", "Stainless steel 0.16", "Oxidised aluminium 0.30"};
 
     static float materialEmissivity(String m) { return Float.parseFloat(m.substring(m.lastIndexOf(' ') + 1)); }
+
+    /** Flat-field correction: each pixel's mean over the summed frames minus the mean of the whole image (so it adds up to 0). */
+    static void flatField(double[] sum, int frames, float[] out) {
+        double mean = 0;
+        for (double v : sum) mean += v;
+        mean /= sum.length;
+        for (int i = 0; i < out.length; i++) out[i] = (float) ((sum[i] - mean) / frames);
+    }
 }

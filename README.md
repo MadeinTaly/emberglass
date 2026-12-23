@@ -33,12 +33,14 @@ Other Tiny1-C based cameras with a `256x384` YUYV stream will probably work too.
 - GPU rendering: the 16-bit temperature field goes to the GPU every frame. Bicubic upscaling, palettes, contrast curve and isotherms all run in a shader.
 - Detail-enhanced contrast (plateau histogram equalization, as in professional cameras) or linear.
 - Eight palettes: iron, rainbow, white hot, black hot, lava, arctic, medical, red hot spots.
-- Isotherm alarm: everything above a threshold is painted in the alarm color, and the phone vibrates. The color scale is automatic or locked to a fixed range.
-- All four phone orientations. Each orientation remembers its own image rotation, set with Rotate 90°. Mirror for a camera that faces you.
+- Isotherm alarm: everything above a threshold is painted in the alarm color, and the phone vibrates; with the app in the background it also sends a notification with sound. The color scale is automatic or locked to a fixed range.
+- All four phone orientations. Each orientation remembers its own image rotation, set with Rotate 90° in the Measure tab. Mirror for a camera that faces you.
 - Portrait shows large readings under the image. Landscape works like a camera: full-screen image, readings at the side, controls in a column, tabs in a faded sheet.
 
 **Measuring**
 - Max, min, center and a tap-to-measure spot.
+- Hold: freeze the image, then measure, draw areas, change palette or save it in peace. With an alarm set, leaving the app releases it, so the alarm keeps watching.
+- Pinch to zoom up to 6x, drag to move; markers and labels keep their size, and taps still measure the right pixel.
 - Up to six measurement areas (boxes or points), each with min, max and average.
 - Corrections sent to the camera: emissivity (with a materials table), reflected temperature, ambient air (the one set for the building diagnostics) and distance.
 - Two ranges: −15…150 °C at high gain, or 50…550 °C at low gain for hot objects. Switching recalibrates the camera for a few seconds.
@@ -59,17 +61,19 @@ Other Tiny1-C based cameras with a `256x384` YUYV stream will probably work too.
 - Rate alarm: warns when the maximum rises faster than a set number of degrees per minute.
 
 **Capture**
+- The volume keys take a photo too, handy with gloves. After a photo, *Share photo* sends it to another app (Android 10 and newer).
 - Photo: a JPEG in the gallery plus a radiometric TIFF in `Documents/Emberglass`. The TIFF holds 32-bit float °C for every pixel, with the settings and measurements as JSON in the file. It opens in ImageJ, MATLAB, Python, QGIS and GDAL.
-- Video: MP4 in `Movies/Emberglass`, H.265 when the phone has an encoder for it, otherwise H.264. Optionally saves the radiometric frames too (256×192 uint16 per frame, in the app's `files/radiometric` folder).
+- Video: MP4 in `Movies/Emberglass`, H.265 when the phone has an encoder for it, otherwise H.264. Optionally saves the radiometric frames too (256×192 uint16 per frame, in the app's `files/radiometric` folder; switch in Settings › Phone). A recording goes on with the screen off.
 
 **Monitoring for hours**
 - A CSV sample every N seconds (1 s to 1 h): ISO 8601 local time with UTC offset, max, min, center, spot, every area, the alarm state, the rate of rise, the lowest fRsi, the dew point and events. Logs go to `Android/data/app.emberglass/files/monitor/`.
 - Optional time-lapse photos and a trend graph on the phone and the web page.
+- A camera whose stream stops or stalls is reopened by itself, and the log says so.
 - While monitoring, or with *Keep streaming with the screen off* on, a foreground service keeps the camera, the web server and Wi-Fi running with the screen off and the app closed. Otherwise, leaving the app stops everything. The app asks once to be exempted from battery optimisation (see [Troubleshooting](#troubleshooting)).
 
 ## Web interface
 
-The Info tab on the phone shows its address, for example `http://192.168.1.20:8080`. The page receives the radiometric data over a WebSocket and draws it with WebGL, so hovering over the image shows the temperature of any pixel. The whole interface fits the window, with the viewer always visible.
+The Info tab on the phone shows its address, for example `http://192.168.1.20:8080` (the next free port up to 8084 when another app holds 8080). The page is in English or Italian, after the browser's language. The page receives the radiometric data over a WebSocket and draws it with WebGL, so hovering over the image shows the temperature of any pixel. The whole interface fits the window, with the viewer always visible.
 
 | Path | What |
 |---|---|
@@ -92,6 +96,7 @@ Commands and their values:
 | `rotate`, `mirror` | none: rotate 90° more for the current orientation, toggle the mirror |
 | `spot` | `x,y` on the displayed image |
 | `region` | `x,y,w,h` adds an area (a seventh replaces the oldest), `del:<n>` removes area n, `clear` |
+| `freeze` | `1`, `0`; none toggles. Holds the image; refused while monitoring |
 | `flatfield` | none starts it, `clear` removes it |
 | `ffc` | none |
 | `gain` | `1` high (−15…150 °C), `0` low (50…550 °C); none toggles |
@@ -125,7 +130,7 @@ You need the Android SDK (build-tools, platform 35, NDK) and a JDK 17 or newer. 
 ./build.sh          # release build, signed with .signing.env or a local debug key
 ./build.sh --check  # compile the Java sources only (no NDK needed)
 DEV=1 ./build.sh    # development build with the /debug channel (state, log, screenshots); never publish it
-test/run.sh         # checks the building-physics math and the TIFF writer (plain JDK; Pillow, if installed, reads the TIFF back)
+test/run.sh         # checks the math, TIFF writer, web protocol, CSV log, native USB reader and translations (plain JDK; Pillow and cc optional)
 ```
 
 [CI](.github/workflows/ci.yml) runs the tests and builds a debug-signed APK on every push and pull request; the APK is kept as a workflow artifact for 7 days. It is not a release.
@@ -140,7 +145,27 @@ With no camera attached, the app plays `Android/data/app.emberglass/files/replay
 
 **Monitoring or streaming stops in the background.** Only monitoring and *Keep streaming with the screen off* keep the app running; leaving the app otherwise stops the camera and the web server. Allow the battery optimisation exemption when asked; the app asks again when you turn either on, and *Settings → Battery saver* opens the prompt at any time. On vivo, Xiaomi, Huawei, OPPO and similar phones, also allow background activity or high background power use for Emberglass in the app's system settings, and lock it in the recent apps list if the phone offers it.
 
-**The web page is not reachable.** The phone and the computer must be on the same network, and the address in the Info tab must be the phone's Wi-Fi address (with mobile data only, or on guest Wi-Fi with client isolation, it will not work). Use `http://`, not `https://`, and port 8080. Beyond 32 connections at once, or 8 from one computer (streams and tabs), the server answers "too many connections": close unused tabs. Connections from outside the local network are dropped, and a public host name needs the PIN. With a PIN set, add `?pin=…` to the URL; a PIN page answers otherwise. If the page loads but buttons do nothing, *Allow control from the browser* is off on the phone, or the page was opened through a public host name without the PIN: open it by the phone's IP address.
+**The web page is not reachable.** The phone and the computer must be on the same network, and the address in the Info tab must be the phone's Wi-Fi address (with mobile data only, or on guest Wi-Fi with client isolation, it will not work). Use `http://`, not `https://`, and the port shown there. Beyond 32 connections at once, or 8 from one computer (streams and tabs), the server answers "too many connections": close unused tabs. Connections from outside the local network are dropped, and a public host name needs the PIN. With a PIN set, add `?pin=…` to the URL; a PIN page answers otherwise. If the page loads but buttons do nothing, *Allow control from the browser* is off on the phone, or the page was opened through a public host name without the PIN: open it by the phone's IP address.
+
+### Home Assistant
+
+The image: add the *MJPEG IP Camera* integration with `http://192.168.1.20:8080/stream` as MJPEG URL and `http://192.168.1.20:8080/snapshot.jpg` as still image URL. The readings, in `configuration.yaml`:
+
+```yaml
+rest:
+  - resource: http://192.168.1.20:8080/temps
+    scan_interval: 10
+    sensor:
+      - name: Emberglass max
+        value_template: "{{ value_json.max }}"
+        availability: "{{ value_json.phase == 'live' }}"
+        unit_of_measurement: °C
+        device_class: temperature
+    binary_sensor:
+      - name: Emberglass alarm
+        value_template: "{{ value_json.alarm }}"
+        device_class: heat
+```
 
 ## Safety
 

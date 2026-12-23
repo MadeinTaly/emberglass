@@ -19,7 +19,7 @@ import java.util.Map;
  *   /temps     JSON statistics
  *   /raw       256x192 uint16 LE, celsius = v / 64 - 273.15
  *   /cmd?name=..&v=..
- * No authentication: anyone on the same network can watch and send commands.
+ * No authentication unless a PIN is set: anyone on the same network can watch and send commands.
  */
 final class Web {
     interface Commands {
@@ -239,7 +239,7 @@ final class Web {
         }
         switch (path) {
             case "/": sendPage(out); break;
-            case "/stream": stream(out); break;
+            case "/stream": stream(sock, in, out); break;
             case "/ws": {
                 String key = req.header("sec-websocket-key");
                 String upgrade = req.header("upgrade");
@@ -272,9 +272,8 @@ final class Web {
             }
             case "/snapshot.jpg": {
                 th.wantJpeg();
-                th.freshBitmap(1500);
-                th.freshBitmap(1500);   // the first fresh frame may predate the JPEG request
-                byte[] j = th.jpeg;
+                // the first fresh frame may predate the JPEG request; no second one = stalled: 503, not an old picture
+                byte[] j = th.freshBitmap(1500) != null && th.freshBitmap(1500) != null ? th.jpeg : null;
                 if (j == null) send(out, 503, "text/plain", "no frame yet".getBytes(StandardCharsets.UTF_8));
                 else send(out, 200, "image/jpeg", j);
                 break;
@@ -437,7 +436,19 @@ final class Web {
         }
     }
 
-    private void stream(OutputStream out) throws IOException {
+    /** True when the client closed its side. It has nothing more to say after the request, so a timeout means it is there. */
+    private static boolean gone(Socket sock, InputStream in) {
+        try {
+            sock.setSoTimeout(1);
+            return in.read() < 0;
+        } catch (java.net.SocketTimeoutException e) {
+            return false;
+        } catch (IOException e) {
+            return true;
+        }
+    }
+
+    private void stream(Socket sock, InputStream in, OutputStream out) throws IOException {
         out.write(("HTTP/1.1 200 OK\r\nCache-Control: no-cache\r\nConnection: close\r\n"
                 + "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
         byte[] last = null;
@@ -445,11 +456,14 @@ final class Web {
             byte[] j;
             th.wantJpeg();
             synchronized (th.frameLock) {
-                while (th.jpeg == last) {
-                    th.wantJpeg();
-                    try { th.frameLock.wait(2000); } catch (InterruptedException e) { return; }
-                }
+                if (th.jpeg == last || th.jpeg == null) try { th.frameLock.wait(2000); } catch (InterruptedException e) { return; }
                 j = th.jpeg;
+            }
+            if (j == null || j == last) {
+                // camera away: nothing is written, so only a read can tell that the client left;
+                // otherwise its thread and connection slot would stay taken
+                if (gone(sock, in)) return;
+                continue;
             }
             last = j;
             // the part's closing CRLF goes with the next boundary: two writes (two packets with NODELAY) per frame

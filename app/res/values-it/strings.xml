@@ -3,6 +3,7 @@
     <string name="lbl_max">Max</string>
     <string name="lbl_min">Min</string>
     <string name="lbl_spot">Punto</string>
+    <string name="lbl_center">Centro</string>
     <string name="tab_measure">Misura</string>
     <string name="tab_pro">Pro</string>
     <string name="tab_monitor">Monitor</string>
@@ -11,7 +12,6 @@
     <string name="btn_rec">● Reg</string>
     <string name="btn_rotate90">Ruota 90°</string>
     <string name="btn_settings">Impostazioni</string>
-    <string name="btn_rotate">Ruota</string>
     <string name="btn_palette">Palette</string>
     <string name="btn_contrast">Contrasto</string>
     <string name="btn_ffc">Otturatore FFC</string>
@@ -53,7 +53,7 @@
     <string name="set_mirror">Specchia l\'immagine (camera rivolta verso di te)</string>
     <string name="set_clear_areas">Cancella le aree di misura</string>
     <string name="set_alarm">Allarme di temperatura</string>
-    <string name="set_alarm_on">Evidenzia tutto sopra la soglia, vibra in caso di allarme</string>
+    <string name="set_alarm_on">Evidenzia tutto sopra la soglia, vibra in caso di allarme e avvisa con una notifica se l\'app è in background</string>
     <string name="set_threshold">Soglia</string>
     <string name="set_color_scale">Scala colori</string>
     <string name="set_range_lock">Blocca la scala (altrimenti automatica)</string>
@@ -146,5 +146,52 @@
         <item>difetto probabile</item>
         <item>da monitorare, pianifica la riparazione</item>
         <item>grave, ripara subito</item>
+    </string-array>
+    <string name="st_usb_denied">permesso USB negato: ricollega la camera e consentilo</string>
+    <string name="st_unplugged">camera scollegata</string>
+    <string name="st_plug_in">collega la termocamera</string>
+    <string name="st_usb_wait">in attesa del permesso USB</string>
+    <string name="st_lost">flusso della camera perso, riconnessione</string>
+    <string name="st_no_camera_perm">permesso fotocamera negato: le camere UVC lo richiedono</string>
+    <string name="notice_disconnected">Camera scollegata</string>
+    <string name="notice_connecting">Connessione alla camera...</string>
+    <string name="btn_freeze">Blocca</string>
+    <string name="frozen_hint">Immagine bloccata: tocca per misurare, poi Foto per salvarla</string>
+    <string name="btn_share">Condividi foto</string>
+    <string name="desc_zoom_out">Mostra l\'immagine intera</string>
+    <string name="alarm_rising">ALLARME: in aumento di %1$s/min</string>
+    <string name="note_monitoring">Emberglass: monitoraggio</string>
+    <string name="note_streaming">Emberglass: streaming</string>
+    <string name="note_recording">Emberglass: registrazione</string>
+    <string name="note_stop">Ferma</string>
+    <string name="note_samples">%1$d campioni</string>
+    <string name="set_record_raw">Salva i fotogrammi radiometrici con ogni video (circa 2.4 MB/s)</string>
+    <string name="pin_kept">PIN non cambiato: da 4 a 8 cifre</string>
+    <string-array name="overlay" formatted="false">
+        <item>ALLARME</item>
+        <item>IN AUMENTO</item>
+        <item>condensa</item>
+        <item>rischio muffa</item>
+        <item>superficie umida (70%)</item>
+        <item>nessun rischio: margine sul punto di rugiada</item>
+        <item>media</item>
+    </string-array>
+    <!-- same order as Pro.MATERIALS -->
+    <string-array name="materials">
+        <item>Vernice opaca 0.95</item>
+        <item>Mattone 0.93</item>
+        <item>Calcestruzzo 0.94</item>
+        <item>Intonaco 0.91</item>
+        <item>Legno 0.90</item>
+        <item>Vetro 0.92</item>
+        <item>PVC 0.92</item>
+        <item>Gomma 0.93</item>
+        <item>Nastro isolante 0.95</item>
+        <item>Pelle 0.98</item>
+        <item>Acqua 0.96</item>
+        <item>Acciaio ossidato 0.80</item>
+        <item>Rame ossidato 0.65</item>
+        <item>Acciaio inox 0.16</item>
+        <item>Alluminio ossidato 0.30</item>
     </string-array>
 </resources>

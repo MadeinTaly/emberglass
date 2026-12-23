@@ -43,15 +43,16 @@ public class MainActivity extends Activity {
     private Typeface display, figures;
     private ThermalView live;          // GPU view (OpenGL ES 3)
     private ImageView image;           // fallback for phones without ES 3: CPU composite
-    private TextView stats, maxView, minView, spotView, fpsView, panelText;
-    private Button recBtn, monitorBtn, areasBtn, paletteBtn, highBtn, lowBtn, contrastBtn, buildingBtn, elecBtn, refBtn;
+    private TextView stats, maxView, minView, spotView, centerView, panelText;
+    private Button recBtn, monitorBtn, areasBtn, freezeBtn, paletteBtn, highBtn, lowBtn, contrastBtn, buildingBtn, elecBtn, refBtn;
     private Stepper airS, rhS, outS, loadS;
     private TrendView trend;
     private long trendKey = -1;   // what the trend chart last showed; redrawn only when it changes
     private LinearLayout panel;
     private final Button[] tabs = new Button[4];
     private int tab = -1;               // open tab, -1 = panel closed (largest image)
-    private boolean landscape, areaMode, visible, alarmed, started;
+    private boolean landscape, areaMode, visible, started;
+    private static boolean gpuBroken;   // the shader failed on this phone: use the CPU view
     private android.app.Dialog settingsDialog, batteryDialog;
     private float downX, downY;
 
@@ -72,7 +73,7 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
         if (code != 1) return;
         if (r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) e.findCamera();
-        else e.setStatus("camera permission denied: UVC cameras need it");
+        else e.setStatus(tr(R.string.st_no_camera_perm));
     }
 
     @Override protected void onNewIntent(Intent i) {
@@ -85,17 +86,21 @@ public class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         started = true;
+        e.uiVisible = true;
         // Foreground services may only be started from the foreground on Android 12+: a monitoring session
         // started from the web page while the app was in the background (or the saved background-stream
         // setting) gets its service and wake locks here. keepAlive catches the start-not-allowed exceptions.
-        if (e.monitor.active() || e.backgroundStream) e.keepAlive(true);
+        if (e.busy()) e.keepAlive(true);
         if (live != null) live.setActive(true);
         ui.removeCallbacks(refresh);
         ui.post(refresh);   // back to the full-rate refresh at once
     }
 
     @Override protected void onStop() {
-        started = false;   // refresh drops to the alarm check only
+        started = false;
+        e.uiVisible = false;   // alarms become notifications
+        if (th.alarmOn || th.rateAlarm > 0) th.frozen = false;   // a held image would keep them silent
+        ui.removeCallbacks(refresh);
         if (live != null) live.setActive(false);
         super.onStop();
     }
@@ -191,6 +196,7 @@ public class MainActivity extends Activity {
     // --- layout ------------------------------------------------------------------------
 
     private boolean gles3() {
+        if (gpuBroken) return false;
         android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
         return am.getDeviceConfigurationInfo().reqGlEsVersion >= 0x30000;
     }
@@ -222,8 +228,9 @@ public class MainActivity extends Activity {
             live = new ThermalView(this, th, SCREEN);
             live.tap = this::onImageTap;
             live.setActive(started);
-            live.footer(false);
-            live.clearAreas(() -> safeRun("region", "clear"), landscape);   // the screen shows max/min in the readings; the footer is for exported photos and video
+            live.footer(false);   // the screen shows max/min in the readings; the footer is for exported photos and video
+            live.chips(() -> safeRun("region", "clear"), this::sharePhoto, landscape);
+            live.onGpuFail = () -> { gpuBroken = true; if (!isDestroyed()) buildUi(); };
             image = null;
             viewer = live;
         } else {
@@ -242,11 +249,12 @@ public class MainActivity extends Activity {
         maxView = cell(score, tr(R.string.lbl_max), EMBER);
         minView = cell(score, tr(R.string.lbl_min), ACID);
         spotView = cell(score, tr(R.string.lbl_spot), INK);
-        fpsView = cell(score, "fps", INK);
+        centerView = cell(score, tr(R.string.lbl_center), INK);
         stats = text(13, ACID);
 
         // tabs
         LinearLayout tabBar = new LinearLayout(this);
+        tabBar.setBaselineAligned(false);
         String[] names = {tr(R.string.tab_measure), tr(R.string.tab_pro), tr(R.string.tab_monitor), tr(R.string.tab_info)};
         for (int i = 0; i < 4; i++) {
             final int n = i;
@@ -257,6 +265,8 @@ public class MainActivity extends Activity {
             t.setTypeface(Typeface.DEFAULT_BOLD);
             t.setStateListAnimator(null);
             t.setMinHeight(dp(48));
+            t.setPadding(dp(4), 0, dp(4), 0);
+            oneLine(t, 14);
             t.setOnClickListener(v -> openTab(tab == n ? -1 : n));   // tap the open tab to close the panel
             tabs[i] = t;
             tabBar.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
@@ -276,11 +286,12 @@ public class MainActivity extends Activity {
         controls.addView(score);
         controls.addView(stats);
         LinearLayout capture = new LinearLayout(this);
+        capture.setBaselineAligned(false);
         Button photo = button(tr(R.string.btn_photo), false, v -> onButton("photo"));
         recBtn = button(tr(R.string.btn_rec), true, v -> onButton("record"));
-        Button rotate = button(tr(R.string.btn_rotate90), false, v -> safeRun("rotate", null));
+        freezeBtn = button(tr(R.string.btn_freeze), false, v -> command("freeze", null));
         Button settings = button(tr(R.string.btn_settings), false, v -> showSettings());
-        for (Button b : new Button[]{photo, recBtn, rotate, settings}) capture.addView(b, weight());
+        for (Button b : new Button[]{photo, recBtn, freezeBtn, settings}) capture.addView(b, weight());
         controls.addView(capture);
         controls.addView(tabBar);
 
@@ -337,7 +348,7 @@ public class MainActivity extends Activity {
 
     /**
      * Landscape is a camera: the image fills the screen, the controls float over it. A column of round
-     * buttons on the right (settings, rotate, shutter, record, panel), the readings top left, and the
+     * buttons on the right (settings, freeze, shutter, record), the readings top left, and the
      * tabs in a translucent sheet that slides over the image only when asked for.
      */
     private void buildCameraLayout(View viewer, LinearLayout score, LinearLayout tabBar, ScrollView panelScroll) {
@@ -377,10 +388,10 @@ public class MainActivity extends Activity {
         column.setPadding(0, dp(12), 0, dp(12));
         // Arcade press surfaces with text labels (no symbol icons); Photo is the one filled control
         Button settings = button(tr(R.string.btn_settings), false, v -> showSettings());
-        Button rotate = button(tr(R.string.btn_rotate), false, v -> safeRun("rotate", null));
+        freezeBtn = button(tr(R.string.btn_freeze), false, v -> command("freeze", null));
         Button shutter = button(tr(R.string.btn_photo), true, v -> onButton("photo"));
         recBtn = button(tr(R.string.btn_rec), false, v -> onButton("record"));
-        View[] order = {settings, rotate, shutter, recBtn};
+        View[] order = {settings, freezeBtn, shutter, recBtn};
         for (int i = 0; i < order.length; i++) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(order[i] == shutter ? 64 : 52));
             lp.setMargins(dp(10), 0, dp(6), 0);
@@ -405,6 +416,8 @@ public class MainActivity extends Activity {
         for (Button t : tabs) {
             t.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(44)));
             t.setPadding(dp(16), 0, dp(16), 0);
+            t.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);   // as wide as its text here
+            t.setTextSize(14);
             t.setMinWidth(0);
         }
         android.widget.FrameLayout.LayoutParams tbp = new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
@@ -412,6 +425,19 @@ public class MainActivity extends Activity {
         tbp.rightMargin = col;
         root.addView(tabBar, tbp);
         sheet = sh;
+        // the image may run under a notch or a camera hole, readings and buttons may not
+        if (Build.VERSION.SDK_INT >= 28) root.setOnApplyWindowInsetsListener((v, in) -> {
+            android.view.DisplayCutout cut = in.getDisplayCutout();
+            int l = cut == null ? 0 : cut.getSafeInsetLeft(), r = cut == null ? 0 : cut.getSafeInsetRight();
+            score.setPadding(dp(14) + l, dp(16), dp(8), dp(16));
+            sp.width = band + l;
+            tp.leftMargin = dp(12) + l;
+            column.setPadding(0, dp(12), r, dp(12));
+            column.getLayoutParams().width = col + r;
+            shp.rightMargin = tbp.rightMargin = col + r;
+            v.requestLayout();
+            return in;
+        });
         setContentView(root);
         this.panelScroll = panelScroll;
         openTab(tab);
@@ -466,6 +492,13 @@ public class MainActivity extends Activity {
         return lp;
     }
 
+    /** Small screens, large system fonts and long words shrink the label instead of cutting it. */
+    private void oneLine(TextView t, int sp) {
+        t.setMaxLines(1);
+        t.setAutoSizeTextTypeUniformWithConfiguration(dp(8), Math.max(dp(9), Math.round(sp * getResources().getDisplayMetrics().scaledDensity)),
+                1, android.util.TypedValue.COMPLEX_UNIT_PX);
+    }
+
     private Button button(String label, boolean filled, View.OnClickListener l) {
         Button b = new Button(this);
         b.setText(label);
@@ -476,7 +509,8 @@ public class MainActivity extends Activity {
         b.setBackground(press(filled));
         b.setStateListAnimator(null);
         b.setMinHeight(dp(48));
-        b.setPadding(dp(4), 0, dp(8), 0);
+        b.setPadding(dp(3), 0, dp(7), 0);
+        oneLine(b, 13);
         b.setOnClickListener(l);
         return b;
     }
@@ -524,7 +558,10 @@ public class MainActivity extends Activity {
                 areasBtn = button(tr(R.string.btn_areas), false, v -> areaMode = !areaMode);
                 Button clear = button(tr(R.string.btn_clear_areas), false, v -> safeRun("region", "clear"));
                 Button mirror = button(tr(R.string.btn_mirror), false, v -> safeRun("mirror", null));
-                r3.addView(areasBtn, weight()); r3.addView(clear, weight()); r3.addView(mirror, weight());
+                r3.addView(areasBtn, weight()); r3.addView(clear, weight());
+                LinearLayout r4 = row();
+                r4.addView(button(tr(R.string.btn_rotate90), false, v -> safeRun("rotate", null)), weight());
+                r4.addView(mirror, weight());
                 note(tr(R.string.note_range));
                 panelText = text(13, INK);
                 panel.addView(panelText);
@@ -566,6 +603,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout row() {
         LinearLayout r = new LinearLayout(this);
+        r.setBaselineAligned(false);   // a shrunk label must not push its button down
         panel.addView(r);
         return r;
     }
@@ -667,11 +705,11 @@ public class MainActivity extends Activity {
                     try {
                         if (stopping) {
                             long secs = (System.currentTimeMillis() - e.recorder.startMs) / 1000;
-                            e.recorder.stop();
+                            e.stopRecording();
                             toast(e.status.startsWith("video saved")
                                     ? tr(R.string.toast_video_saved, secs / 60, secs % 60, e.recorder.codecName) : e.status);
                         } else {
-                            e.recorder.start(e.recordRaw);
+                            e.startRecording();
                             toast(tr(R.string.toast_recording, e.recorder.codecName));
                         }
                     } catch (Exception ex) { e.setStatus("video failed: " + ex.getMessage()); toast(tr(R.string.toast_video_failed, ex.getMessage())); }
@@ -681,12 +719,40 @@ public class MainActivity extends Activity {
                 sound(android.media.MediaActionSound.SHUTTER_CLICK);
                 if (live != null) live.flash();
                 new Thread(() -> {
-                    try { e.setStatus("saved " + e.savePhoto()); toast(tr(R.string.toast_photo_saved)); }
+                    try {
+                        e.setStatus("saved " + e.savePhoto());
+                        toast(tr(R.string.toast_photo_saved));
+                        ui.post(() -> { if (live != null && e.lastPhoto != null) live.offerShare(); });
+                    }
                     catch (Exception ex) { e.setStatus("photo failed: " + ex.getMessage()); toast(tr(R.string.toast_photo_failed, ex.getMessage())); }
                 }).start();
                 break;
             default: safeRun(id, null);
         }
+    }
+
+    /** As safeRun, for the capture buttons: a refusal must be seen, the status line is in the Info tab. */
+    private void command(String name, String v) {
+        try { e.run(name, v); } catch (Exception ex) { toast(ex.getMessage()); }
+    }
+
+    private void sharePhoto() {
+        startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("image/jpeg")
+                .putExtra(Intent.EXTRA_STREAM, e.lastPhoto).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null));
+    }
+
+    /** The volume keys take the photo, as in camera apps: works with gloves and at arm's length. */
+    @Override public boolean onKeyDown(int code, android.view.KeyEvent ev) {
+        if (!shutterKey(code)) return super.onKeyDown(code, ev);
+        if (ev.getRepeatCount() == 0) onButton("photo");
+        return true;
+    }
+
+    @Override public boolean onKeyUp(int code, android.view.KeyEvent ev) { return shutterKey(code) || super.onKeyUp(code, ev); }
+
+    private static boolean shutterKey(int code) {
+        return code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN || code == android.view.KeyEvent.KEYCODE_VOLUME_UP
+                || code == android.view.KeyEvent.KEYCODE_CAMERA;
     }
 
     private android.media.MediaActionSound shutter;
@@ -755,7 +821,7 @@ public class MainActivity extends Activity {
         Drawable d = ((ImageView) v).getDrawable();
         if (d == null || d.getIntrinsicWidth() <= 0 || d.getIntrinsicHeight() <= 0) return true;
         float vw = v.getWidth(), vh = v.getHeight(), sc = Math.min(vw / d.getIntrinsicWidth(), vh / d.getIntrinsicHeight());
-        float x0 = (vw - d.getIntrinsicWidth() * sc) / 2, y0 = (vh - d.getIntrinsicHeight() * sc) / 2, k = sc * Thermal.SCALE;
+        float x0 = (vw - d.getIntrinsicWidth() * sc) / 2, y0 = (vh - d.getIntrinsicHeight() * sc) / 2, k = sc * d.getIntrinsicWidth() / th.outW();
         int ow = th.outW(), oh = th.outH();
         int ax = clamp((downX - x0) / k, ow), ay = clamp((downY - y0) / k, oh), bx = clamp((ev.getX() - x0) / k, ow), by = clamp((ev.getY() - y0) / k, oh);
         onImageTap(ax, ay, bx, by, Math.hypot(ev.getX() - downX, ev.getY() - downY) > dp(12));
@@ -820,15 +886,9 @@ public class MainActivity extends Activity {
 
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
-            if (!started) {   // not visible: no view updates, but still vibrate on alarm (screen-off monitoring)
-                if (th.alarm && !alarmed) vibrate();
-                alarmed = th.alarm;
-                ui.postDelayed(this, 500);
-                return;
-            }
             if (image != null) {   // fallback path renders the composite on the CPU
                 if (visible) th.want();
-                if (th.bitmap != null) image.setImageBitmap(th.bitmap);
+                image.setImageBitmap(th.notice() == 0 ? th.bitmap : null);   // never a stale picture
             }
             if (!landscape && viewerView != null && th.outW() * 1000 + th.outH() != viewerAspect) {
                 viewerView.getLayoutParams().height = viewerHeight();
@@ -837,13 +897,15 @@ public class MainActivity extends Activity {
             if (live != null) { live.showClearAreas(!th.regions.isEmpty()); live.areaMode = areaMode; }
             boolean on = th.frames > 0 && !th.warming;
             stats.setText(!on ? (e.cam != null || e.replaying ? tr(R.string.warming_up) : e.status)
-                    : th.alarm ? tr(R.string.alarm_above, th.fmt(th.alarmC))
+                    : th.over ? tr(R.string.alarm_above, th.fmt(th.alarmC))
+                    : th.alarm ? tr(R.string.alarm_rising, th.delta(th.rate))
+                    : th.frozen ? tr(R.string.frozen_hint)
                     : areaMode ? tr(R.string.areas_hint) : "");
             stats.setVisibility(stats.getText().length() == 0 ? View.GONE : View.VISIBLE);
             maxView.setText(on ? th.num(th.max) : "--");
             minView.setText(on ? th.num(th.min) : "--");
             spotView.setText(on ? th.num(th.spot) : "--");
-            fpsView.setText(on ? String.format(Locale.US, "%.0f", th.camFps) : "--");
+            centerView.setText(on ? th.num(th.center) : "--");
             boolean rec = e.recorder.running();
             String recDesc = rec ? tr(R.string.stop_recording) : tr(R.string.record_video);
             if (!recDesc.contentEquals(String.valueOf(recBtn.getContentDescription()))) recBtn.setContentDescription(recDesc);
@@ -854,6 +916,7 @@ public class MainActivity extends Activity {
             selected(highBtn, e.gain == 1);
             selected(lowBtn, e.gain == 0);
             selected(areasBtn, areaMode);
+            selected(freezeBtn, th.frozen);
             selected(buildingBtn, th.buildingOn);
             selected(elecBtn, th.elecOn);
             if (airS != null) {
@@ -867,8 +930,6 @@ public class MainActivity extends Activity {
             }
             if (monitorBtn != null) monitorBtn.setText(e.monitor.active() ? tr(R.string.btn_stop_monitoring) : tr(R.string.btn_start_monitoring));
             if (panelText != null) panelText.setText(panelInfo(on));
-            if (th.alarm && !alarmed) vibrate();
-            alarmed = th.alarm;
             if (trend != null) {   // samples arrive every intervalSec, not at the 10 Hz refresh
                 long tk = e.monitor.rows() * 64L + th.regionStats.length * 4 + (th.fahrenheit ? 2 : 0) + (e.monitor.active() ? 1 : 0);
                 if (tk != trendKey) { trendKey = tk; trend.invalidate(); }
@@ -921,7 +982,7 @@ public class MainActivity extends Activity {
                     : tr(R.string.monitor_idle));
         }
         if (tab == 3) {
-            s.append(e.status).append("\nhttp://").append(Engine.ip()).append(':').append(Engine.PORT);
+            s.append(e.status).append("\nhttp://").append(Engine.ip()).append(':').append(e.port);
             if (!e.serial.isEmpty()) s.append("\nSN ").append(e.serial).append(", ").append(e.firmware);
             s.append(tr(R.string.info_camera, th.camFps, th.fps,
                     live != null ? "GPU" : "CPU " + Thermal.SCALE + "x"));
@@ -931,13 +992,6 @@ public class MainActivity extends Activity {
     }
 
     private static String dashed(float v) { return Float.isNaN(v) ? "--" : String.format(Locale.US, "%.2f", v); }
-
-    @SuppressWarnings("deprecation")
-    private void vibrate() {
-        android.os.Vibrator v = (android.os.Vibrator) getSystemService(VIBRATOR_SERVICE);
-        if (v == null || !v.hasVibrator()) return;
-        v.vibrate(android.os.VibrationEffect.createWaveform(new long[]{0, 200, 120, 200}, -1));
-    }
 
     // --- settings dialog -----------------------------------------------------------------
 
@@ -989,7 +1043,7 @@ public class MainActivity extends Activity {
         android.widget.Spinner materials = new android.widget.Spinner(this);
         String[] mats = new String[Pro.MATERIALS.length + 1];
         mats[0] = tr(R.string.set_choose_material);
-        System.arraycopy(Pro.MATERIALS, 0, mats, 1, Pro.MATERIALS.length);
+        System.arraycopy(getResources().getStringArray(R.array.materials), 0, mats, 1, Pro.MATERIALS.length);   // same order
         android.widget.ArrayAdapter<String> ad = new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_item, mats);
         ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         materials.setAdapter(ad);
@@ -1034,6 +1088,7 @@ public class MainActivity extends Activity {
         section(list, tr(R.string.set_phone));
         toggle(list, tr(R.string.set_keep_screen), "keepScreenOn", e.keepScreenOn);
         toggle(list, tr(R.string.set_background), "backgroundStream", e.backgroundStream);
+        toggle(list, tr(R.string.set_record_raw), "recordRaw", e.recordRaw);
         Button battery = new Button(this);
         battery.setText(tr(R.string.set_battery));
         battery.setAllCaps(false);
@@ -1074,8 +1129,13 @@ public class MainActivity extends Activity {
         if (settingsDialog != null) settingsDialog.dismiss();   // one at a time
         settingsDialog = new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
                 .setView(sv)
-                .setPositiveButton(tr(R.string.set_done), (d, w) -> trySet("webPin", pin.getText().toString()))
-                .setOnDismissListener(d -> applyWindowFlags())   // toggles apply even when closed with Back
+                .setPositiveButton(tr(R.string.set_done), null)
+                .setOnDismissListener(d -> {   // everything applies even when closed with Back
+                    applyWindowFlags();
+                    if (th.alarmOn || th.rateAlarm > 0) askNotifications();   // the background alarm is a notification
+                    try { if (!pin.getText().toString().equals(e.webPin)) e.applySetting("webPin", pin.getText().toString(), true); }
+                    catch (RuntimeException ex) { toast(tr(R.string.pin_kept)); }
+                })
                 .show();
     }
 
@@ -1221,12 +1281,25 @@ public class MainActivity extends Activity {
                 int col = k <= 2 ? k : 4 + (k - 2);
                 p.setColor(SERIES[k - 1]);
                 android.graphics.Path path = new android.graphics.Path();
+                // up to 20000 samples on ~1000 pixels: one vertical stroke per pixel column, from its lowest to its
+                // highest value, so no peak is lost
+                float kx = (w - pad - left) / Math.max(1e-3f, t1 - t0), ky = (bottom - top) / (hi - lo);
                 boolean pen = false;
-                for (float[] r : s) {
-                    if (col >= r.length || Float.isNaN(r[col])) { pen = false; continue; }
-                    float x = left + (r[0] - t0) / Math.max(1e-3f, t1 - t0) * (w - pad - left);
-                    float y = bottom - (r[col] - lo) / (hi - lo) * (bottom - top);
-                    if (pen) path.lineTo(x, y); else path.moveTo(x, y);
+                for (int i = 0; i < s.length; ) {
+                    float v = col < s[i].length ? s[i][col] : Float.NaN;
+                    if (Float.isNaN(v)) { pen = false; i++; continue; }
+                    float x = left + (s[i][0] - t0) * kx, mn = v, mx = v, end = v;
+                    for (i++; i < s.length && (int) (left + (s[i][0] - t0) * kx) == (int) x && !Float.isNaN(s[i][col]); i++) {
+                        end = s[i][col];
+                        mn = Math.min(mn, end);
+                        mx = Math.max(mx, end);
+                    }
+                    if (pen) path.lineTo(x, bottom - (v - lo) * ky); else path.moveTo(x, bottom - (v - lo) * ky);
+                    if (mx > mn) {
+                        path.lineTo(x, bottom - (mn - lo) * ky);
+                        path.lineTo(x, bottom - (mx - lo) * ky);
+                        path.lineTo(x, bottom - (end - lo) * ky);
+                    }
                     pen = true;
                 }
                 cv.drawPath(path, p);

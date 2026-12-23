@@ -2,6 +2,50 @@
 
 User-visible changes. Versions match the releases on GitHub.
 
+## 0.8.0 (2026-12-23)
+
+### Added
+- **Hold.** Freezes the image on the phone and the web page (key H, command `freeze`): measure, draw areas, change palette or save it. Not while monitoring.
+- **Zoom.** Pinch up to 6x on the phone, drag to move, tap the zoom chip to go back.
+- **Alarm notification.** With the screen off or another app in front, the alarm sends a notification with sound, at most every 30 s. It works with the app closed too, while monitoring or streaming.
+- **Volume keys take a photo**, and *Share photo* appears for a few seconds after it (Android 10 and newer).
+- **The web page speaks Italian** when the browser does, and shows the color scale.
+- The center temperature is among the large readings, in place of the fps (still in the Info tab).
+- Setting to save the radiometric frames with each video; before, only through `/cmd`.
+- Runs on x86 and x86_64 devices, and installs on tablets, TV boxes and Chromebooks without a built-in camera or touch screen.
+- README: Home Assistant example.
+
+### Changed
+- Rotate 90° moved from the main buttons to the Measure tab, next to Mirror; Hold took its place.
+- A video recording runs in a foreground service, so it survives the screen going off.
+- When port 8080 is taken by another app, the web server uses the next free one up to 8084.
+- The logging interval can be changed during a monitoring session.
+- Overlay texts, notices and main status messages follow the system language.
+- The alarm clears half a degree under the threshold, so noise no longer triggers it over and over.
+
+### Fixed
+- **Flat-field no longer shifts the temperatures.** Since 0.6.0, after a flat-field every reading was wrong by about 31 times the mean temperature of the wall (some 620 °C at 20 °C) until it was cleared or the app restarted. Logs and photo readings taken in that state are wrong; the raw temperatures in the TIFF are not.
+- The camera reconnects by itself when its stream stops with an error, stalls for about 14 s, or fails to open at first. Before, the last picture stayed on screen as if live.
+- Unplugging another USB device (mouse, hub, card reader) no longer closes the camera.
+- `/snapshot.jpg` answers 503 instead of an old picture when the camera is stalled or gone.
+- The trend in the browser no longer collects copies of the last sample and event at every refresh, which slowed the page down over days.
+- MJPEG clients that leave while no camera is connected no longer keep their connection slot, which ended in "too many connections".
+- The alarm no longer stays on after the camera is unplugged, and a rate alarm no longer reads "above" the threshold.
+- The address shown is the Wi-Fi, hotspot or Ethernet one, not the mobile network's.
+- A wrong PIN in the settings says so, and closing the settings with Back keeps a new valid one.
+- A phone whose GPU refuses the shader falls back to the CPU view instead of crashing.
+- Readings and buttons stay clear of the camera hole in landscape; button labels shrink instead of being cut on small screens or with large fonts.
+- The web page has its colors and image size back on browsers older than 2023.
+- Markers are in the right place in very small windows (split screen).
+- The USB reader can no longer hang when the stream is stopped while a transfer is being resubmitted.
+
+### Performance
+- Opening the camera no longer blocks the screen, which could freeze for seconds with a camera that does not answer.
+- The web page takes its status from the live stream instead of asking for it 2.5 times a second on new connections.
+- MJPEG, photos and video: one image allocated per frame instead of three.
+- Long trends (up to 20000 samples) are drawn per pixel column, on the phone and in the browser, keeping every peak; the history request formats its numbers much faster.
+- Typing a correction sends it to the camera once, not at every digit.
+
 ## 0.7.0 (2026-12-17)
 
 ### Added

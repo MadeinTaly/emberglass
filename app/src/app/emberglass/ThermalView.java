@@ -42,15 +42,73 @@ final class ThermalView extends FrameLayout {
     private final android.graphics.Paint band = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
     private final View flash;
     Tap tap;
+    /** Called on the UI thread when this phone's GPU refuses the shader: the activity falls back to the CPU view. */
+    Runnable onGpuFail;
+
+    // --- zoom: pinch, then drag to move; volatile, the GL thread letterboxes with the same values ---
+    private static final float ZOOM_MAX = 6;
+    private volatile float zoom = 1, midX, midY;   // midX, midY: displayed-image point in the middle of the view
+    private boolean panned;
+    private android.widget.Button zoomChip;
+    private final android.view.ScaleGestureDetector pinch = new android.view.ScaleGestureDetector(getContext(),
+            new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        @Override public boolean onScale(android.view.ScaleGestureDetector d) {
+            fit();
+            float ix = (d.getFocusX() - ox) / k, iy = (d.getFocusY() - oy) / k;   // stays under the fingers
+            float z = Math.max(1, Math.min(ZOOM_MAX, zoom * d.getScaleFactor())), kk = k / zoom * z;
+            look(z, ix + (viewW / 2f - d.getFocusX()) / kk, iy + (viewH / 2f - d.getFocusY()) / kk);
+            return true;
+        }
+        // snapped here, not in look(): a slow pinch starts with steps smaller than this
+        @Override public void onScaleEnd(android.view.ScaleGestureDetector d) { if (zoom < 1.1f) look(1, 0, 0); }
+    });
+
+    private void look(float z, float x, float y) {
+        zoom = z;
+        midX = x;
+        midY = y;
+        fit();
+        midX = (viewW / 2f - ox) / k;   // the clamped position, so a drag back from an edge answers at once
+        midY = (viewH / 2f - oy) / k;
+        zoomChip.setText(String.format(java.util.Locale.US, "%.1f×  ✕", zoom));
+        zoomChip.setVisibility(zoom > 1 ? VISIBLE : GONE);
+        onFrame.run();
+    }
 
     void footer(boolean on) { overlay.footer = on; }
 
-    private android.widget.Button clearChip;
+    private android.widget.Button clearChip, shareChip;
 
-    /** A "Clear areas" chip on the image, shown while there are areas: one tap away, not in a menu. */
-    void clearAreas(Runnable action, boolean landscape) {
+    /**
+     * Chips on the image: "Clear areas" while there are areas, "Share photo" for a few seconds after a photo,
+     * and the zoom factor while zoomed in (tap = back to the whole image).
+     */
+    void chips(Runnable clear, Runnable share, boolean landscape) {
+        int pad = Math.round(14 * getResources().getDisplayMetrics().density);
+        // portrait: bottom left of the image; landscape: centered just above the mode strip, clear of the side readings
+        LayoutParams lp = new LayoutParams(-2, -2, android.view.Gravity.BOTTOM | (landscape ? android.view.Gravity.CENTER_HORIZONTAL : android.view.Gravity.START));
+        lp.setMargins(pad, 0, 0, landscape ? Math.round(68 * getResources().getDisplayMetrics().density) : pad);
+        clearChip = chip(clear, lp);
+        clearChip.setText(R.string.btn_clear_areas);
+        lp = new LayoutParams(-2, -2, android.view.Gravity.CENTER);
+        shareChip = chip(() -> { shareChip.setVisibility(GONE); share.run(); }, lp);
+        shareChip.setText(R.string.btn_share);
+        lp = new LayoutParams(-2, -2, android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
+        lp.setMargins(0, pad, 0, 0);
+        zoomChip = chip(() -> look(1, 0, 0), lp);
+        zoomChip.setContentDescription(getContext().getString(R.string.desc_zoom_out));
+    }
+
+    private final Runnable hideShare = () -> shareChip.setVisibility(GONE);
+
+    void offerShare() {
+        shareChip.setVisibility(VISIBLE);
+        removeCallbacks(hideShare);
+        postDelayed(hideShare, 5000);
+    }
+
+    private android.widget.Button chip(Runnable action, LayoutParams lp) {
         android.widget.Button b = new android.widget.Button(getContext());
-        b.setText(R.string.btn_clear_areas);
         b.setAllCaps(false);
         b.setTextSize(14);
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -66,11 +124,8 @@ final class ThermalView extends FrameLayout {
         b.setMinHeight(Math.round(44 * getResources().getDisplayMetrics().density));
         b.setVisibility(GONE);
         b.setOnClickListener(v -> action.run());
-        // portrait: bottom left of the image; landscape: centered just above the mode strip, clear of the side readings
-        LayoutParams lp = new LayoutParams(-2, -2, android.view.Gravity.BOTTOM | (landscape ? android.view.Gravity.CENTER_HORIZONTAL : android.view.Gravity.START));
-        lp.setMargins(pad, 0, 0, landscape ? Math.round(68 * getResources().getDisplayMetrics().density) : pad);
         addView(b, lp);
-        clearChip = b;
+        return b;
     }
 
     void showClearAreas(boolean on) {
@@ -96,17 +151,17 @@ final class ThermalView extends FrameLayout {
         marks = new View(c) {
             private final android.graphics.Paint np = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas cv) {
-                String n = th.notice();
-                if (n != null) {   // disconnected, connecting or warming: say so in the middle of the viewer
+                int n = th.notice();
+                if (n != 0) {   // disconnected, connecting or warming: say so in the middle of the viewer
                     np.setColor(0xfff2ecf5);
                     np.setTextAlign(android.graphics.Paint.Align.CENTER);
                     np.setTextSize(20 * getResources().getDisplayMetrics().scaledDensity);
                     np.setFakeBoldText(true);
-                    cv.drawText(n, getWidth() / 2f, getHeight() / 2f, np);
+                    cv.drawText(getResources().getString(n), getWidth() / 2f, getHeight() / 2f, np);
                     return;
                 }
                 fit();
-                overlay.draw(cv, k, ox, oy);
+                overlay.draw(cv, k, ox, oy, zoom);
                 if (dragging && areaMode) {   // the box being drawn follows the finger
                     float d = getResources().getDisplayMetrics().density;
                     band.setStyle(android.graphics.Paint.Style.STROKE);
@@ -127,6 +182,7 @@ final class ThermalView extends FrameLayout {
         flash.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         gl.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         setContentDescription(c.getString(R.string.desc_thermal));
+        pinch.setQuickScaleEnabled(false);   // a double tap measures twice, it does not zoom
         onFrame = () -> { gl.requestRender(); marks.postInvalidateOnAnimation(); };
         setOnTouchListener(this::touch);
     }
@@ -158,16 +214,29 @@ final class ThermalView extends FrameLayout {
     private float[] fit(int w, int h, float[] out) {
         float ow = th.outW(), oh = th.outH();
         float kk = Math.min(w / ow, h / oh);
-        out[0] = kk; out[1] = (w - ow * kk) / 2; out[2] = (h - oh * kk) / 2;
+        kk *= zoom;
+        out[0] = kk; out[1] = start(w, ow * kk, midX * kk); out[2] = start(h, oh * kk, midY * kk);
         return out;
+    }
+
+    /** Where an image side of the given length starts: centered if it fits, else following mid without showing a gap. */
+    private static float start(float view, float len, float mid) {
+        return len <= view ? (view - len) / 2 : Math.max(view - len, Math.min(0, view / 2 - mid));
     }
 
     private final float[] uiFit = new float[3];   // UI thread's buffer; the renderer has its own
 
     private boolean touch(View v, MotionEvent e) {
+        pinch.onTouchEvent(e);
         switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN: downX = curX = e.getX(); downY = curY = e.getY(); dragging = true; return true;
-            case MotionEvent.ACTION_MOVE: if (dragging) { curX = e.getX(); curY = e.getY(); marks.invalidate(); } return true;
+            case MotionEvent.ACTION_DOWN: downX = curX = e.getX(); downY = curY = e.getY(); dragging = true; panned = false; return true;
+            case MotionEvent.ACTION_MOVE:
+                if (dragging && zoom > 1 && !areaMode && (panned || far(e))) {   // zoomed in: a drag moves the image
+                    panned = true;
+                    fit();
+                    look(zoom, midX - (e.getX() - curX) / k, midY - (e.getY() - curY) / k);
+                }
+                if (dragging) { curX = e.getX(); curY = e.getY(); marks.invalidate(); } return true;
             case MotionEvent.ACTION_POINTER_DOWN:   // a second finger: not a tap or a box, drop the gesture
             case MotionEvent.ACTION_CANCEL: dragging = false; marks.invalidate(); return true;
             case MotionEvent.ACTION_UP: break;
@@ -176,12 +245,16 @@ final class ThermalView extends FrameLayout {
         if (!dragging) return true;   // gesture was cancelled
         dragging = false;
         marks.invalidate();
+        if (panned) return true;
         performClick();
         if (tap == null) return true;
         fit();
-        boolean drag = Math.hypot(e.getX() - downX, e.getY() - downY) > 12 * getResources().getDisplayMetrics().density;
-        tap.onTap(px(downX, ox, th.outW()), px(downY, oy, th.outH()), px(e.getX(), ox, th.outW()), px(e.getY(), oy, th.outH()), drag);
+        tap.onTap(px(downX, ox, th.outW()), px(downY, oy, th.outH()), px(e.getX(), ox, th.outW()), px(e.getY(), oy, th.outH()), far(e));
         return true;
+    }
+
+    private boolean far(MotionEvent e) {
+        return Math.hypot(e.getX() - downX, e.getY() - downY) > 12 * getResources().getDisplayMetrics().density;
     }
 
     private int px(float v, float o, int n) { return Math.max(0, Math.min(n - 1, (int) ((v - o) / k))); }
@@ -237,7 +310,13 @@ final class ThermalView extends FrameLayout {
         Renderer(int bg) { this.bg = bg; }
 
         @Override public void onSurfaceCreated(GL10 unused, EGLConfig cfg) {
-            prog = link(VS, FS);
+            try { prog = link(VS, FS); }
+            catch (IllegalStateException e) {   // a driver bug must not crash the app at every start
+                android.util.Log.e("emberglass", "GPU view", e);
+                prog = 0;
+                if (onGpuFail != null) post(onGpuFail);
+                return;
+            }
             uVals = loc("uVals"); uCurve = loc("uCurve"); uLut = loc("uLut"); uLo = loc("uLo"); uHi = loc("uHi");
             uEq = loc("uEq"); uIso = loc("uIso"); uAlarm = loc("uAlarm"); uBld = loc("uBld"); uDew = loc("uDew");
             uMold = loc("uMold"); uAlarmC = loc("uAlarmC"); uDewC = loc("uDewC"); uMoldC = loc("uMoldC");
@@ -264,7 +343,7 @@ final class ThermalView extends FrameLayout {
             float k = f[0], ox = f[1], oy = f[2];
             GLES30.glClearColor(((bg >> 16) & 255) / 255f, ((bg >> 8) & 255) / 255f, (bg & 255) / 255f, 1);
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT);
-            if (th.notice() != null) return;   // nothing stale on screen
+            if (prog == 0 || th.notice() != 0) return;   // nothing stale on screen
             float lo, hi;
             boolean eq;
             synchronized (th.frameLock) {
@@ -272,8 +351,6 @@ final class ThermalView extends FrameLayout {
                 curve.clear(); curve.put(th.viewCurve).flip();
                 lo = th.viewLo; hi = th.viewHi; eq = th.viewEq;
             }
-            int vw = Math.round(th.outW() * k), vh = Math.round(th.outH() * k);
-            GLES30.glViewport(Math.round(ox), Math.round(h - oy - vh), vw, vh);
             GLES30.glUseProgram(prog);
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texVals);
@@ -297,11 +374,12 @@ final class ThermalView extends FrameLayout {
             u3(uAlarmC, Thermal.ALARM_COLOR); u3(uDewC, Thermal.CONDENSATION_COLOR); u3(uMoldC, Thermal.MOLD_COLOR); u3(uWatchC, Thermal.WATCH_COLOR);
             // quad corners: screen (x, y) -> displayed image (0..outW, 0..outH) -> sensor uv, so rotation/mirror is free
             float ow = th.outW(), oh = th.outH();
+            float x0 = 2 * ox / w - 1, x1 = 2 * (ox + ow * k) / w - 1, yTop = 1 - 2 * oy / h, yBottom = 1 - 2 * (oy + oh * k) / h;
             quad.clear();
-            for (int i = 0; i < 4; i++) {   // corners in strip order: (-1,-1) (1,-1) (-1,1) (1,1)
+            for (int i = 0; i < 4; i++) {   // strip order: bottom left, bottom right, top left, top right
                 float sx = (i & 1) == 0 ? -1 : 1, sy = i < 2 ? -1 : 1;
                 float[] s = th.toSensorF(sx < 0 ? 0 : ow, sy < 0 ? oh : 0);
-                quad.put(sx).put(sy).put(s[0] / Thermal.W).put(s[1] / Thermal.H);
+                quad.put(sx < 0 ? x0 : x1).put(sy < 0 ? yBottom : yTop).put(s[0] / Thermal.W).put(s[1] / Thermal.H);
             }
             quad.flip();
             quad.position(0);

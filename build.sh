@@ -64,7 +64,7 @@ if [ "$CHECK" != 1 ]; then
 fi
 command -v javac >/dev/null || die "javac not found on PATH (JDK 17+ needed)"
 
-rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/gen" "$OUT/apk/lib/arm64-v8a" "$OUT/apk/lib/armeabi-v7a"
+rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/gen"
 
 MANIFEST=app/AndroidManifest.xml
 if [ "${FDROID:-0}" = 1 ]; then
@@ -88,8 +88,11 @@ if [ "$CHECK" = 1 ]; then
 fi
 
 # native USB/UVC reader (16 KB page alignment for Android 15+)
-for abi in "arm64-v8a aarch64-linux-android26" "armeabi-v7a armv7a-linux-androideabi26"; do
+LIBS=()
+for abi in "arm64-v8a aarch64-linux-android26" "armeabi-v7a armv7a-linux-androideabi26" "x86_64 x86_64-linux-android26" "x86 i686-linux-android26"; do
     read -r dir target <<<"$abi"
+    mkdir -p "$OUT/apk/lib/$dir"
+    LIBS+=("lib/$dir/libuvcraw.so")
     "$CLANG" --target="$target" -O2 -fPIC -shared -Wall -Wl,-z,max-page-size=16384 \
         -o "$OUT/apk/lib/$dir/libuvcraw.so" app/jni/uvcraw.c
 done
@@ -100,7 +103,7 @@ java -cp "$(win "$BT/lib/d8.jar")" com.android.tools.r8.D8 --min-api 26 --lib "$
     --output "$OUT/apk" "${CLASSES[@]}"
 
 "$AAPT" package -f -M "$MANIFEST" -S app/res -A app/assets -I "$(win "$ANDROID_JAR")" -F "$OUT/unsigned.apk"
-(cd "$OUT/apk" && "$AAPT" add ../unsigned.apk classes.dex lib/arm64-v8a/libuvcraw.so lib/armeabi-v7a/libuvcraw.so >/dev/null)
+(cd "$OUT/apk" && "$AAPT" add ../unsigned.apk classes.dex "${LIBS[@]}" >/dev/null)
 # DEV=1: development build with the /debug channel (never publish it)
 if [ "${DEV:-0}" = 1 ]; then
     mkdir -p "$OUT/apk/assets" && echo 1 > "$OUT/apk/assets/debug.on"

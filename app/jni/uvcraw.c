@@ -203,9 +203,20 @@ static int read_frame(unsigned char *dst) {
         }
         u->status = 0;
         u->actual_length = 0;
-        int r;
-        do r = ioctl(g_fd, USBDEVFS_SUBMITURB, u); while (r && errno == EINTR);
-        if (r) return fail(-errno);
+        // under the lock: an URB resubmitted after stop() cancelled them all might never complete (bulk)
+        int r = 0, err = 0;
+        pthread_mutex_lock(&g_lock);
+        int stopping = g_stop;
+        if (!stopping) {
+            do r = ioctl(g_fd, USBDEVFS_SUBMITURB, u); while (r && errno == EINTR);
+            err = errno;
+        }
+        pthread_mutex_unlock(&g_lock);
+        if (stopping) {
+            if (g_inflight == 0) { release(); return -1; }
+            continue;
+        }
+        if (r) return fail(-err);
         g_inflight++;
     }
     memcpy(dst, g_ready, g_fsize);
@@ -217,6 +228,7 @@ static int read_frame(unsigned char *dst) {
 JNIEXPORT void JNICALL
 Java_app_emberglass_Uvc_stop(JNIEnv *e, jclass c) {
     (void) e; (void) c;
+    if (g_fd >= 0) g_stop = 1;   // before the lock: the reader retakes it at every URB and could keep us waiting
     pthread_mutex_lock(&g_lock);
     if (g_fd >= 0) {
         g_stop = 1;

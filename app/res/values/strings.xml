@@ -3,6 +3,7 @@
     <string name="lbl_max">Max</string>
     <string name="lbl_min">Min</string>
     <string name="lbl_spot">Spot</string>
+    <string name="lbl_center">Center</string>
     <string name="tab_measure">Measure</string>
     <string name="tab_pro">Pro</string>
     <string name="tab_monitor">Monitor</string>
@@ -11,7 +12,6 @@
     <string name="btn_rec">● Rec</string>
     <string name="btn_rotate90">Rotate 90°</string>
     <string name="btn_settings">Settings</string>
-    <string name="btn_rotate">Rotate</string>
     <string name="btn_palette">Palette</string>
     <string name="btn_contrast">Contrast</string>
     <string name="btn_ffc">Shutter FFC</string>
@@ -53,7 +53,7 @@
     <string name="set_mirror">Mirror the image (camera facing you)</string>
     <string name="set_clear_areas">Clear measurement areas</string>
     <string name="set_alarm">Temperature alarm</string>
-    <string name="set_alarm_on">Highlight everything above the threshold, vibrate on alarm</string>
+    <string name="set_alarm_on">Highlight everything above the threshold, vibrate on alarm, notify when the app is in the background</string>
     <string name="set_threshold">Threshold</string>
     <string name="set_color_scale">Color scale</string>
     <string name="set_range_lock">Lock the scale (otherwise automatic)</string>
@@ -146,5 +146,52 @@
         <item>probable deficiency</item>
         <item>monitor, plan repair</item>
         <item>major, repair now</item>
+    </string-array>
+    <string name="st_usb_denied">USB permission denied: replug the camera and allow it</string>
+    <string name="st_unplugged">camera unplugged</string>
+    <string name="st_plug_in">plug in the thermal camera</string>
+    <string name="st_usb_wait">waiting for USB permission</string>
+    <string name="st_lost">camera stream lost, reconnecting</string>
+    <string name="st_no_camera_perm">camera permission denied: UVC cameras need it</string>
+    <string name="notice_disconnected">Camera disconnected</string>
+    <string name="notice_connecting">Connecting to the camera...</string>
+    <string name="btn_freeze">Hold</string>
+    <string name="frozen_hint">Image on hold: tap to measure, then Photo to save it</string>
+    <string name="btn_share">Share photo</string>
+    <string name="desc_zoom_out">Show the whole image</string>
+    <string name="alarm_rising">ALARM: rising %1$s/min</string>
+    <string name="note_monitoring">Emberglass monitoring</string>
+    <string name="note_streaming">Emberglass streaming</string>
+    <string name="note_recording">Emberglass recording</string>
+    <string name="note_stop">Stop</string>
+    <string name="note_samples">%1$d samples</string>
+    <string name="set_record_raw">Save the radiometric frames with each video (about 2.4 MB/s)</string>
+    <string name="pin_kept">PIN not changed: 4 to 8 digits</string>
+    <string-array name="overlay" formatted="false">
+        <item>ALARM</item>
+        <item>RISING</item>
+        <item>condensation</item>
+        <item>mold risk</item>
+        <item>humid surface (70%)</item>
+        <item>no risk: margin over the dew point</item>
+        <item>avg</item>
+    </string-array>
+    <!-- same order as Pro.MATERIALS -->
+    <string-array name="materials">
+        <item>Matt paint 0.95</item>
+        <item>Brick 0.93</item>
+        <item>Concrete 0.94</item>
+        <item>Plaster 0.91</item>
+        <item>Wood 0.90</item>
+        <item>Glass 0.92</item>
+        <item>PVC 0.92</item>
+        <item>Rubber 0.93</item>
+        <item>Insulating tape 0.95</item>
+        <item>Skin 0.98</item>
+        <item>Water 0.96</item>
+        <item>Oxidised steel 0.80</item>
+        <item>Oxidised copper 0.65</item>
+        <item>Stainless steel 0.16</item>
+        <item>Oxidised aluminium 0.30</item>
     </string-array>
 </resources>
