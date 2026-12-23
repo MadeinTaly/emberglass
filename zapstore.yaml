@@ -2,3 +2,26 @@ repository: https://github.com/MadeinTaly/emberglass
 license: AGPL-3.0-only
 tags: [thermal-camera, infrared, usb, diagnostics]
 metadata_sources: [fastlane, github]
+description: |
+  Emberglass is an app for USB-C thermal cameras built on the InfiRay Tiny1-C module (256×192, 25 fps), such as the P2 Pro and TC001 family. It reads the camera's full radiometric data directly through Linux usbfs, with no vendor SDK and no Google services.
+
+  **Image**
+  - GPU rendering with bicubic upscaling, eight palettes, detail-enhanced contrast and isotherms
+  - All four phone orientations; landscape works like a camera
+
+  **Measuring**
+  - Max, min, center and tap-to-measure spot, up to six measurement areas
+  - Emissivity (with a materials table), reflected and ambient temperature, distance
+  - Two ranges: −15…150 °C or 50…550 °C
+
+  **Building diagnostics**: condensation and mold-risk pixels (EN ISO 13788), temperature factor fRsi.
+
+  **Electrical inspection**: ΔT over a reference area or ambient air, severity levels, rate alarm.
+
+  **Capture and monitoring**
+  - Photos as JPEG plus a radiometric TIFF (32-bit °C per pixel), video in H.265 or H.264
+  - CSV logging for hours, also with the screen off, with optional time-lapse and trend graph
+
+  **Web viewer**: a page on the local network shows the live image, with the temperature of any pixel under the cursor, plus an MJPEG stream for VLC or OBS. No authentication by default; an optional PIN is available.
+
+  Tested with USB ID 0bda:5840. Cameras with ID 0bda:5830 (InfiRay P2 Pro, Topdon TC001) use the same module; video and temperatures have been confirmed by a user.
