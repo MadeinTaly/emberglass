@@ -17,7 +17,7 @@ import javax.microedition.khronos.opengles.GL10;
  * The live thermal view, drawn by the GPU: each frame only the temperature field (256x192 floats)
  * goes to a texture; the fragment shader does bicubic upscaling, the contrast curve, the palette,
  * the isotherms, rotation and mirror. Markers and labels are drawn by a transparent view on top,
- * at the display's own resolution.
+ * at the display's own resolution. Tilted, the same field becomes a relief (see {@link ReliefGl}).
  */
 final class ThermalView extends FrameLayout {
     interface Tap { void onTap(int x0, int y0, int x1, int y1, boolean drag); }
@@ -53,6 +53,7 @@ final class ThermalView extends FrameLayout {
     private final android.view.ScaleGestureDetector pinch = new android.view.ScaleGestureDetector(getContext(),
             new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
         @Override public boolean onScale(android.view.ScaleGestureDetector d) {
+            if (relief) { pose.zoom = Math.max(0.7f, Math.min(2.5f, pose.zoom * d.getScaleFactor())); onFrame.run(); return true; }
             fit();
             float ix = (d.getFocusX() - ox) / k, iy = (d.getFocusY() - oy) / k;   // stays under the fingers
             float z = Math.max(1, Math.min(ZOOM_MAX, zoom * d.getScaleFactor())), kk = k / zoom * z;
@@ -60,7 +61,7 @@ final class ThermalView extends FrameLayout {
             return true;
         }
         // snapped here, not in look(): a slow pinch starts with steps smaller than this
-        @Override public void onScaleEnd(android.view.ScaleGestureDetector d) { if (zoom < 1.1f) look(1, 0, 0); }
+        @Override public void onScaleEnd(android.view.ScaleGestureDetector d) { if (!relief && zoom < 1.1f) look(1, 0, 0); }
     });
 
     private void look(float z, float x, float y) {
@@ -75,7 +76,45 @@ final class ThermalView extends FrameLayout {
         onFrame.run();
     }
 
-    void footer(boolean on) { overlay.footer = on; }
+    /** The screen has its own readings, scale and verdict around the image. */
+    void bare() { overlay.bare = true; }
+
+    // --- relief: drag to turn, pinch to come closer ---
+    private final Relief pose = new Relief();
+    private volatile boolean reliefBroken;
+    private boolean relief;
+    private android.animation.ValueAnimator tilting;
+    private float turnYaw, turnPitch;
+    /** Height of the glass sheet in C, NaN for none; moves there smoothly when it jumps. */
+    private volatile float glass = Float.NaN;
+    private android.animation.ValueAnimator gliding;
+    private float glassTo = Float.NaN;
+
+    boolean isRelief() { return relief; }
+
+    boolean canRelief() { return !reliefBroken; }
+
+    void relief(boolean on, boolean animate) {
+        if (on == relief || on && reliefBroken) return;
+        relief = on;
+        if (on) look(1, 0, 0);
+        if (tilting != null) tilting.cancel();
+        if (!animate) { pose.tilt = on ? 1 : 0; onFrame.run(); return; }
+        tilting = android.animation.ValueAnimator.ofFloat(pose.tilt, on ? 1 : 0).setDuration(1100);
+        tilting.addUpdateListener(a -> { pose.tilt = (float) a.getAnimatedValue(); onFrame.run(); });
+        tilting.start();
+    }
+
+    void glass(float celsius, boolean glide) {
+        if (Float.compare(celsius, glassTo) == 0) return;
+        glassTo = celsius;
+        if (gliding != null) gliding.cancel();
+        if (!glide || Float.isNaN(glass) || Float.isNaN(celsius) || !relief) { glass = celsius; onFrame.run(); return; }
+        gliding = android.animation.ValueAnimator.ofFloat(glass, celsius).setDuration(500);
+        gliding.addUpdateListener(a -> { glass = (float) a.getAnimatedValue(); onFrame.run(); });
+        gliding.start();
+    }
+
 
     private android.widget.Button clearChip, shareChip;
 
@@ -83,11 +122,10 @@ final class ThermalView extends FrameLayout {
      * Chips on the image: "Clear areas" while there are areas, "Share photo" for a few seconds after a photo,
      * and the zoom factor while zoomed in (tap = back to the whole image).
      */
-    void chips(Runnable clear, Runnable share, boolean landscape) {
+    void chips(Runnable clear, Runnable share) {
         int pad = Math.round(14 * getResources().getDisplayMetrics().density);
-        // portrait: bottom left of the image; landscape: centered just above the mode strip, clear of the side readings
-        LayoutParams lp = new LayoutParams(-2, -2, android.view.Gravity.BOTTOM | (landscape ? android.view.Gravity.CENTER_HORIZONTAL : android.view.Gravity.START));
-        lp.setMargins(pad, 0, 0, landscape ? Math.round(68 * getResources().getDisplayMetrics().density) : pad);
+        LayoutParams lp = new LayoutParams(-2, -2, android.view.Gravity.BOTTOM | android.view.Gravity.START);
+        lp.setMargins(pad, 0, 0, pad);
         clearChip = chip(clear, lp);
         clearChip.setText(R.string.btn_clear_areas);
         lp = new LayoutParams(-2, -2, android.view.Gravity.CENTER);
@@ -111,14 +149,10 @@ final class ThermalView extends FrameLayout {
         android.widget.Button b = new android.widget.Button(getContext());
         b.setAllCaps(false);
         b.setTextSize(14);
-        b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        b.setTextColor(0xfff2ecf5);
+        b.setTypeface(Look.strong);
+        b.setTextColor(Look.INK);
         b.setStateListAnimator(null);
-        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-        g.setColor(0xcc000000);
-        g.setStroke(Math.round(2 * getResources().getDisplayMetrics().density), 0xfff2ecf5);
-        g.setCornerRadius(4 * getResources().getDisplayMetrics().density);
-        b.setBackground(g);
+        b.setBackground(Look.touch(Look.GLASS, 22 * getResources().getDisplayMetrics().density));
         int pad = Math.round(14 * getResources().getDisplayMetrics().density);
         b.setPadding(pad, 0, pad, 0);
         b.setMinHeight(Math.round(44 * getResources().getDisplayMetrics().density));
@@ -153,11 +187,15 @@ final class ThermalView extends FrameLayout {
             @Override protected void onDraw(Canvas cv) {
                 int n = th.notice();
                 if (n != 0) {   // disconnected, connecting or warming: say so in the middle of the viewer
-                    np.setColor(0xfff2ecf5);
+                    np.setColor(Look.INK);
                     np.setTextAlign(android.graphics.Paint.Align.CENTER);
                     np.setTextSize(20 * getResources().getDisplayMetrics().scaledDensity);
-                    np.setFakeBoldText(true);
+                    np.setTypeface(Look.strong);
                     cv.drawText(getResources().getString(n), getWidth() / 2f, getHeight() / 2f, np);
+                    return;
+                }
+                if (pose.tilt > FLAT) {
+                    overlay.relief(cv, pose, glass, getResources().getDisplayMetrics().density);
                     return;
                 }
                 fit();
@@ -166,7 +204,7 @@ final class ThermalView extends FrameLayout {
                     float d = getResources().getDisplayMetrics().density;
                     band.setStyle(android.graphics.Paint.Style.STROKE);
                     band.setStrokeWidth(2 * d);
-                    band.setColor(0xffd5e51b);
+                    band.setColor(Look.INK);
                     band.setPathEffect(new android.graphics.DashPathEffect(new float[]{8 * d, 6 * d}, 0));
                     cv.drawRect(Math.min(downX, curX), Math.min(downY, curY), Math.max(downX, curX), Math.max(downY, curY), band);
                 }
@@ -228,6 +266,7 @@ final class ThermalView extends FrameLayout {
 
     private boolean touch(View v, MotionEvent e) {
         pinch.onTouchEvent(e);
+        if (relief) return turn(e);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: downX = curX = e.getX(); downY = curY = e.getY(); dragging = true; panned = false; return true;
             case MotionEvent.ACTION_MOVE:
@@ -253,6 +292,30 @@ final class ThermalView extends FrameLayout {
         return true;
     }
 
+    /** Relief: one finger turns it, a tap measures the point under the finger. */
+    private boolean turn(MotionEvent e) {
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN: downX = e.getX(); downY = e.getY(); turnYaw = pose.yaw; turnPitch = pose.pitch; dragging = true; panned = false; return true;
+            case MotionEvent.ACTION_POINTER_DOWN: case MotionEvent.ACTION_CANCEL: dragging = false; return true;
+            case MotionEvent.ACTION_MOVE:
+                if (!dragging || !panned && !far(e)) return true;
+                panned = true;
+                float d = getResources().getDisplayMetrics().density;
+                pose.yaw = Math.max(-1.5f, Math.min(1.5f, turnYaw + (e.getX() - downX) / d * 0.007f));
+                pose.pitch = Math.max(0.35f, Math.min(1.22f, turnPitch - (e.getY() - downY) / d * 0.005f));
+                onFrame.run();
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (!dragging || panned || tap == null) { dragging = false; return true; }
+                dragging = false;
+                performClick();
+                int[] p = overlay.pick(pose, viewW, viewH, e.getX(), e.getY());
+                tap.onTap(p[0], p[1], p[0], p[1], false);
+                return true;
+            default: return true;
+        }
+    }
+
     private boolean far(MotionEvent e) {
         return Math.hypot(e.getX() - downX, e.getY() - downY) > 12 * getResources().getDisplayMetrics().density;
     }
@@ -260,6 +323,8 @@ final class ThermalView extends FrameLayout {
     private int px(float v, float o, int n) { return Math.max(0, Math.min(n - 1, (int) ((v - o) / k))); }
 
     // --- GPU ---------------------------------------------------------------------------
+
+    private static final float FLAT = 0.005f;   // below this tilt the flat, sharper path draws
 
     private static final String VS = "#version 300 es\n"
             + "in vec2 aPos; in vec2 aUv; out vec2 uv;\n"
@@ -284,9 +349,6 @@ final class ThermalView extends FrameLayout {
             + "void main() {\n"
             + "  float v = bicubic(uv);\n"
             + "  if (uIso == 1 && v >= uAlarm) { o = vec4(uAlarmC, 1.0); return; }\n"
-            + "  if (uBld == 1 && v <= uDew) { o = vec4(uDewC, 1.0); return; }\n"
-            + "  if (uBld == 1 && v <= uMold) { o = vec4(uMoldC, 1.0); return; }\n"
-            + "  if (uBld == 1 && v <= uWatch) { o = vec4(uWatchC, 1.0); return; }\n"
             + "  float f = clamp((v - uLo) / max(uHi - uLo, 0.5), 0.0, 1.0), idx = f;\n"
             + "  if (uEq == 1) { float x = f * " + Thermal.CURVE_BINS + ".0 - 0.5; float x0 = clamp(floor(x), 0.0, "
             + (Thermal.CURVE_BINS - 1) + ".0);\n"
@@ -294,6 +356,8 @@ final class ThermalView extends FrameLayout {
             + (Thermal.CURVE_BINS - 1) + ".0)), 0), 0).r;\n"
             + "    idx = mix(a, b, clamp(x - x0, 0.0, 1.0)) / 255.0; }\n"
             + "  o = texture(uLut, vec2((idx * 255.0 + 0.5) / 256.0, 0.5));\n"
+            + "  if (uBld == 1 && v <= uWatch) { float a = v <= uMold ? " + Thermal.RISK_AMOUNT + " : " + Thermal.WATCH_AMOUNT + ";\n"
+            + "    o.rgb = o.rgb * (1.0 - a) + (v <= uDew ? uDewC : v <= uMold ? uMoldC : uWatchC) * (0.72 + 0.35 * o.g) * a; }\n"
             + "}\n";
 
     private final class Renderer implements GLSurfaceView.Renderer {
@@ -301,7 +365,9 @@ final class ThermalView extends FrameLayout {
         // uniform/attribute locations, looked up once per GL context in onSurfaceCreated
         private int uVals, uCurve, uLut, uLo, uHi, uEq, uIso, uAlarm, uBld, uDew, uMold, uAlarmC, uDewC, uMoldC, uWatch, uWatchC, aPos, aUv;
         private final float[] fitBuf = new float[3];
-        private int prog, texVals, texCurve, texLut, lutPalette = -1, w, h;
+        private int prog, texVals, texCurve, texLut, w, h;
+        private int[] lutNow;
+        private ReliefGl reliefGl;
         private final FloatBuffer vals = ByteBuffer.allocateDirect(Thermal.W * Thermal.H * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
         private final FloatBuffer curve = ByteBuffer.allocateDirect(Thermal.CURVE_BINS * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
         private final ByteBuffer lut = ByteBuffer.allocateDirect(256 * 4).order(ByteOrder.nativeOrder());
@@ -332,7 +398,8 @@ final class ThermalView extends FrameLayout {
             GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R32F, Thermal.CURVE_BINS, 1, 0, GLES30.GL_RED, GLES30.GL_FLOAT, null);
             texture(texLut, GLES30.GL_LINEAR);
             GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA, 256, 1, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
-            lutPalette = -1;
+            lutNow = null;
+            reliefGl = null;   // compiled at its first use
         }
 
         @Override public void onSurfaceChanged(GL10 unused, int width, int height) { w = Math.max(1, width); h = Math.max(1, height); }
@@ -342,7 +409,8 @@ final class ThermalView extends FrameLayout {
             float[] f = fit(w, h, fitBuf);   // local letterbox: k/ox/oy belong to the UI thread
             float k = f[0], ox = f[1], oy = f[2];
             GLES30.glClearColor(((bg >> 16) & 255) / 255f, ((bg >> 8) & 255) / 255f, (bg & 255) / 255f, 1);
-            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT);
+            GLES30.glDepthMask(true);
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT | GLES30.GL_DEPTH_BUFFER_BIT);
             if (prog == 0 || th.notice() != 0) return;   // nothing stale on screen
             float lo, hi;
             boolean eq;
@@ -351,7 +419,6 @@ final class ThermalView extends FrameLayout {
                 curve.clear(); curve.put(th.viewCurve).flip();
                 lo = th.viewLo; hi = th.viewHi; eq = th.viewEq;
             }
-            GLES30.glUseProgram(prog);
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texVals);
             GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, Thermal.W, Thermal.H, GLES30.GL_RED, GLES30.GL_FLOAT, vals);
@@ -360,13 +427,26 @@ final class ThermalView extends FrameLayout {
             GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, Thermal.CURVE_BINS, 1, GLES30.GL_RED, GLES30.GL_FLOAT, curve);
             GLES30.glActiveTexture(GLES30.GL_TEXTURE2);
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texLut);
-            if (lutPalette != th.palette) {
-                lutPalette = th.palette;
+            int[] colors = th.lut();
+            if (lutNow != colors) {
+                lutNow = colors;
                 lut.clear();
-                for (int c : th.lut()) lut.put((byte) (c >> 16)).put((byte) (c >> 8)).put((byte) c).put((byte) 255);
+                for (int c : colors) lut.put((byte) (c >> 16)).put((byte) (c >> 8)).put((byte) c).put((byte) 255);
                 lut.flip();
                 GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, 256, 1, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, lut);
             }
+            if (pose.tilt > FLAT && !reliefBroken) {
+                try {
+                    if (reliefGl == null) reliefGl = new ReliefGl();
+                    reliefGl.draw(th, pose, glass, w, h);
+                    return;
+                } catch (IllegalStateException e) {   // the flat view goes on without it
+                    android.util.Log.e("emberglass", "relief", e);
+                    reliefBroken = true;
+                    post(() -> relief(false, false));
+                }
+            }
+            GLES30.glUseProgram(prog);
             GLES30.glUniform1i(uVals, 0); GLES30.glUniform1i(uCurve, 1); GLES30.glUniform1i(uLut, 2);
             GLES30.glUniform1f(uLo, lo); GLES30.glUniform1f(uHi, hi); GLES30.glUniform1i(uEq, eq ? 1 : 0);
             GLES30.glUniform1i(uIso, th.alarmOn ? 1 : 0); GLES30.glUniform1f(uAlarm, th.alarmC);
@@ -392,37 +472,38 @@ final class ThermalView extends FrameLayout {
         }
 
         private int loc(String n) { return GLES30.glGetUniformLocation(prog, n); }
-        private void u3(int loc, int c) {
-            GLES30.glUniform3f(loc, ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f);
-        }
+    }
 
-        private void texture(int t, int filter) {
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t);
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, filter);
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, filter);
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
-        }
+    static void u3(int loc, int c) {
+        GLES30.glUniform3f(loc, ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f);
+    }
 
-        private int link(String vs, String fs) {
-            int p = GLES30.glCreateProgram();
-            GLES30.glAttachShader(p, shader(GLES30.GL_VERTEX_SHADER, vs));
-            GLES30.glAttachShader(p, shader(GLES30.GL_FRAGMENT_SHADER, fs));
-            GLES30.glLinkProgram(p);
-            int[] ok = new int[1];
-            GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, ok, 0);
-            if (ok[0] == 0) throw new IllegalStateException("GL link: " + GLES30.glGetProgramInfoLog(p));
-            return p;
-        }
+    static void texture(int t, int filter) {
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, filter);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, filter);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+    }
 
-        private int shader(int type, String src) {
-            int s = GLES30.glCreateShader(type);
-            GLES30.glShaderSource(s, src);
-            GLES30.glCompileShader(s);
-            int[] ok = new int[1];
-            GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0);
-            if (ok[0] == 0) throw new IllegalStateException("GL shader: " + GLES30.glGetShaderInfoLog(s));
-            return s;
-        }
+    static int link(String vs, String fs) {
+        int p = GLES30.glCreateProgram();
+        GLES30.glAttachShader(p, shader(GLES30.GL_VERTEX_SHADER, vs));
+        GLES30.glAttachShader(p, shader(GLES30.GL_FRAGMENT_SHADER, fs));
+        GLES30.glLinkProgram(p);
+        int[] ok = new int[1];
+        GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, ok, 0);
+        if (ok[0] == 0) throw new IllegalStateException("GL link: " + GLES30.glGetProgramInfoLog(p));
+        return p;
+    }
+
+    private static int shader(int type, String src) {
+        int s = GLES30.glCreateShader(type);
+        GLES30.glShaderSource(s, src);
+        GLES30.glCompileShader(s);
+        int[] ok = new int[1];
+        GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0);
+        if (ok[0] == 0) throw new IllegalStateException("GL shader: " + GLES30.glGetShaderInfoLog(s));
+        return s;
     }
 }

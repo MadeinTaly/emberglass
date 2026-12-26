@@ -2,6 +2,7 @@ Emberglass is an app for USB-C thermal cameras built on the InfiRay Tiny1-C modu
 
 <b>Image</b>
 <ul>
+<li>Relief view: the warmer the higher, with a sheet of glass at the threshold</li>
 <li>GPU rendering with bicubic upscaling, eight palettes, detail-enhanced contrast and isotherms</li>
 <li>All four phone orientations; landscape works like a camera</li>
 </ul>

@@ -6,6 +6,7 @@ description: |
   Emberglass is an app for USB-C thermal cameras built on the InfiRay Tiny1-C module (256×192, 25 fps), such as the P2 Pro and TC001 family. It reads the camera's full radiometric data directly through Linux usbfs, with no vendor SDK and no Google services.
 
   **Image**
+  - Relief view: the warmer the higher, with a sheet of glass at the threshold
   - GPU rendering with bicubic upscaling, eight palettes, detail-enhanced contrast and isotherms
   - All four phone orientations; landscape works like a camera
 

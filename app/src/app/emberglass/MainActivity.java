@@ -4,56 +4,52 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.Locale;
 
-/** The phone UI. All state lives in {@link Engine}, which outlives this activity while monitoring. */
+/**
+ * The phone UI. All state lives in {@link Engine}, which outlives this activity while monitoring.
+ * The image, the color scale as a ruler, a panel for the mode in use, the modes and the camera buttons.
+ */
 public class MainActivity extends Activity {
-    // Arcade theme (same tokens as the web page, converted from OKLCH)
-    static final int PAPER = 0xff0f0415, PAPER_2 = 0xff190d20, SCREEN = 0xff000001, INK = 0xfff2ecf5,
-            MUTED = 0xffa79dac, RULE = 0xff41304b, EMBER = 0xfff85200, ACID = 0xffd5e51b;
-    /** Trend series colors: validated categorical palette (dataviz reference, dark), fixed order. */
-    static final int[] SERIES = {0xffd95926, 0xff3987e5, 0xff199e70, 0xffc98500, 0xffd55181, 0xff0ca30c, 0xff9085e9, 0xffe66767};
+    private static final String NOTE = "note";
+    private static final int MEASURE = 0, BUILDING = 1, ELECTRICAL = 2, MONITOR = 3;
 
-    private Engine e;
-    private Thermal th;
+    Engine e;
+    Thermal th;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private Typeface display, figures;
     private ThermalView live;          // GPU view (OpenGL ES 3)
     private ImageView image;           // fallback for phones without ES 3: CPU composite
-    private TextView stats, maxView, minView, spotView, centerView, panelText;
-    private Button recBtn, monitorBtn, areasBtn, freezeBtn, paletteBtn, highBtn, lowBtn, contrastBtn, buildingBtn, elecBtn, refBtn;
-    private Stepper airS, rhS, outS, loadS;
-    private TrendView trend;
-    private long trendKey = -1;   // what the trend chart last showed; redrawn only when it changes
+    private RulerView ruler;
     private LinearLayout panel;
-    private final Button[] tabs = new Button[4];
-    private int tab = -1;               // open tab, -1 = panel closed (largest image)
+    private ScrollView panelScroll;
+    private final TextView[] modes = new TextView[4];
+    private TextView flatBtn, reliefBtn, holdBtn, recBtn, areasBtn, notice;
+    private View connect, content, history, clearAreas;
+    private TextView connectTitle, connectText;
+    private ImageView hotLens;
+    private Runnable show = () -> { };   // brings the open panel up to date
+    private int shownMode = -1;
+    private boolean shownRelief, monitorTab, panelOpen = true, picked;
     private boolean landscape, areaMode, visible, started;
+    private static boolean relief;      // survives a rotation of the phone
     private static boolean gpuBroken;   // the shader failed on this phone: use the CPU view
-    private android.app.Dialog settingsDialog, batteryDialog;
+    private android.app.Dialog settings, imageSheet, batteryDialog, valueDialog;
     private float downX, downY;
 
     @Override protected void onCreate(Bundle b) {
@@ -140,15 +136,17 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
-    /** UI actions for end-to-end tests over the debug channel: tab:N, settings, back, areas, recreate. */
+    /** UI actions for end-to-end tests over the debug channel: tab:N, relief, image, settings[:N], areas, back, recreate. */
     private String debugUi(String action) throws Exception {
         java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
         String[] out = {"ok"};
         ui.post(() -> {
             try {
-                if (action.startsWith("tab:")) openTab(Integer.parseInt(action.substring(4)));
-                else if (action.equals("settings")) showSettings();
-                else if (action.equals("areas")) areaMode = !areaMode;
+                if (action.startsWith("tab:")) mode(Integer.parseInt(action.substring(4)));
+                else if (action.equals("relief")) relief(!relief);
+                else if (action.equals("image")) showImageSheet();
+                else if (action.startsWith("settings")) showSettings(action.length() > 9 ? Integer.parseInt(action.substring(9)) : -1);
+                else if (action.equals("areas")) areas();
                 else if (action.equals("back")) onBackPressed();
                 else if (action.equals("recreate")) buildUi();
                 else out[0] = "unknown action " + action;
@@ -162,9 +160,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
-        if (settingsDialog != null) settingsDialog.dismiss();
-        if (batteryDialog != null) batteryDialog.dismiss();
-        settingsDialog = batteryDialog = null;
+        for (android.app.Dialog d : new android.app.Dialog[]{settings, imageSheet, batteryDialog, valueDialog}) if (d != null) d.dismiss();
         if (shutter != null) { shutter.release(); shutter = null; }
         if (Debug.activity == this) { Debug.activity = null; Debug.ui = null; }
         // leaving the app stops everything, unless a monitoring session is running
@@ -174,6 +170,7 @@ public class MainActivity extends Activity {
 
     @Override public void onConfigurationChanged(android.content.res.Configuration c) {
         super.onConfigurationChanged(c);
+        if (imageSheet != null) imageSheet.dismiss();
         buildUi();   // camera, server and settings live in the engine; only the views are rebuilt
     }
 
@@ -183,13 +180,13 @@ public class MainActivity extends Activity {
     }
 
     /** A UI string in the system language; numbers keep the dot decimal of the readings (Locale.US). */
-    private String tr(int id, Object... args) {
+    String tr(int id, Object... args) {
         return args.length == 0 ? getString(id) : String.format(Locale.US, getString(id), args);
     }
 
-    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
-    private void safeRun(String name, String v) {
+    void safeRun(String name, String v) {
         try { e.run(name, v); } catch (Exception ex) { e.setStatus(ex.getMessage()); }
     }
 
@@ -202,15 +199,11 @@ public class MainActivity extends Activity {
     }
 
     private void buildUi() {
-        if (display == null) {
-            display = Typeface.createFromAsset(getAssets(), "fonts/bungee.ttf");
-            figures = Typeface.createFromAsset(getAssets(), "fonts/silkscreen.ttf");
-        }
         landscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         th.displayRot = getWindowManager().getDefaultDisplay().getRotation();   // each orientation keeps its own image rotation
-        getWindow().setStatusBarColor(PAPER);
-        getWindow().setNavigationBarColor(PAPER);
-        if (Build.VERSION.SDK_INT >= 28) {   // landscape viewfinder uses the notch area too
+        getWindow().setStatusBarColor(Look.BG);
+        getWindow().setNavigationBarColor(Look.BG);
+        if (Build.VERSION.SDK_INT >= 28) {   // the landscape viewfinder uses the notch area too
             WindowManager.LayoutParams lp = getWindow().getAttributes();
             lp.layoutInDisplayCutoutMode = landscape
                     ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -222,473 +215,752 @@ public class MainActivity extends Activity {
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 : 0);
 
-        // the image: GPU when available
-        View viewer;
+        FrameLayout viewer = viewer();
+        ruler = new RulerView(this, th, landscape);
+        ruler.drag = c -> trySet("alarmC", String.format(Locale.US, "%.2f", c));
+        panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panelScroll = new ScrollView(this) {   // the image keeps most of a portrait screen: notes start under the fold
+            @Override protected void onMeasure(int w, int h) {
+                if (landscape) { super.onMeasure(w, h); return; }
+                int most = (int) (getResources().getDisplayMetrics().heightPixels * 0.41f);
+                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(most, View.MeasureSpec.AT_MOST));
+                int fold = panel.getPaddingTop();
+                for (int i = 0; i < panel.getChildCount(); i++) {
+                    View v = panel.getChildAt(i);
+                    if (NOTE.equals(v.getTag())) {
+                        super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(Math.min(most, fold + dp(30)), View.MeasureSpec.EXACTLY));
+                        return;
+                    }
+                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
+                    if (v.getVisibility() != View.GONE) fold += v.getMeasuredHeight() + lp.topMargin + lp.bottomMargin;
+                }
+            }
+        };
+        panelScroll.setVerticalScrollBarEnabled(false);
+        panelScroll.setVerticalFadingEdgeEnabled(true);
+        panelScroll.setFadingEdgeLength(dp(24));
+        panelScroll.addView(panel);
+
+        int[] names = {R.string.tab_measure, R.string.btn_building, R.string.btn_electrical, R.string.tab_monitor};
+        LinearLayout strip = new LinearLayout(this);
+        for (int i = 0; i < 4; i++) {
+            int n = i;
+            modes[i] = button(tr(names[i]), v -> mode(n));
+            strip.addView(modes[i], landscape ? new LinearLayout.LayoutParams(-2, dp(44)) : new LinearLayout.LayoutParams(0, dp(44), 1));
+        }
+
+        TextView img = tool(R.string.btn_image, R.drawable.ic_image, v -> showImageSheet());
+        holdBtn = tool(R.string.btn_freeze, R.drawable.ic_hold, v -> command("freeze", null));
+        recBtn = tool(R.string.btn_video, R.drawable.ic_video, v -> onButton("record"));
+        areasBtn = tool(R.string.btn_areas, R.drawable.ic_areas, v -> areas());
+        View[] tools = {img, holdBtn, shutterButton(), recBtn, areasBtn};
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Look.BG);
+        if (landscape) landscapeLayout(root, viewer, strip, tools); else portraitLayout(root, viewer, strip, tools);
+        content = root.getChildAt(0);
+        connect = connectScreen();
+        root.addView(connect, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
+        shownMode = -1;
+        if (relief && live != null) live.relief(true, false);
+        ui.removeCallbacks(refresh);
+        ui.post(refresh);
+    }
+
+    /** The image with what floats on it: settings, flat or relief, and the notices. */
+    private FrameLayout viewer() {
+        FrameLayout box = new FrameLayout(this);
         if (gles3()) {
-            live = new ThermalView(this, th, SCREEN);
+            live = new ThermalView(this, th, Look.BG);
             live.tap = this::onImageTap;
             live.setActive(started);
-            live.footer(false);   // the screen shows max/min in the readings; the footer is for exported photos and video
-            live.chips(() -> safeRun("region", "clear"), this::sharePhoto, landscape);
+            live.bare();
+            live.chips(() -> safeRun("region", "clear"), this::sharePhoto);
             live.onGpuFail = () -> { gpuBroken = true; if (!isDestroyed()) buildUi(); };
             image = null;
-            viewer = live;
+            box.addView(live, new FrameLayout.LayoutParams(-1, -1));
         } else {
             live = null;
             image = new ImageView(this);
             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            image.setBackgroundColor(SCREEN);
             image.setOnTouchListener(this::onImageTouch);
             image.setContentDescription(tr(R.string.desc_thermal));
-            viewer = image;
+            box.addView(image, new FrameLayout.LayoutParams(-1, -1));
         }
-
-        // readings, always visible
-        LinearLayout score = new LinearLayout(this);
-        score.setPadding(dp(4), dp(6), 0, dp(2));
-        maxView = cell(score, tr(R.string.lbl_max), EMBER);
-        minView = cell(score, tr(R.string.lbl_min), ACID);
-        spotView = cell(score, tr(R.string.lbl_spot), INK);
-        centerView = cell(score, tr(R.string.lbl_center), INK);
-        stats = text(13, ACID);
-
-        // tabs
-        LinearLayout tabBar = new LinearLayout(this);
-        tabBar.setBaselineAligned(false);
-        String[] names = {tr(R.string.tab_measure), tr(R.string.tab_pro), tr(R.string.tab_monitor), tr(R.string.tab_info)};
-        for (int i = 0; i < 4; i++) {
-            final int n = i;
-            Button t = new Button(this);
-            t.setText(names[i]);
-            t.setAllCaps(false);
-            t.setTextSize(14);
-            t.setTypeface(Typeface.DEFAULT_BOLD);
-            t.setStateListAnimator(null);
-            t.setMinHeight(dp(48));
-            t.setPadding(dp(4), 0, dp(4), 0);
-            oneLine(t, 14);
-            t.setOnClickListener(v -> openTab(tab == n ? -1 : n));   // tap the open tab to close the panel
-            tabs[i] = t;
-            tabBar.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        clearAreas = null;
+        if (live == null) {   // the GPU view has its own chip
+            TextView c = button(tr(R.string.btn_clear_areas), v -> safeRun("region", "clear"));
+            c.setBackground(Look.touch(Look.GLASS, dp(22)));
+            c.setPadding(dp(14), 0, dp(14), 0);
+            FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(-2, dp(44), Gravity.BOTTOM | Gravity.START);
+            at.setMargins(dp(14), 0, 0, dp(14));
+            box.addView(c, at);
+            clearAreas = c;
         }
-        panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(12), dp(8), dp(12), dp(8));
-        ScrollView panelScroll = new ScrollView(this);
-        panelScroll.addView(panel);
-
-        if (landscape) { viewerView = null; buildCameraLayout(viewer, score, tabBar, panelScroll); return; }
-
-        LinearLayout controls = new LinearLayout(this);
-        controls.setOrientation(LinearLayout.VERTICAL);
-        controls.setBackgroundColor(PAPER);
-        controls.setPadding(dp(8), 0, dp(8), 0);
-        controls.addView(score);
-        controls.addView(stats);
-        LinearLayout capture = new LinearLayout(this);
-        capture.setBaselineAligned(false);
-        Button photo = button(tr(R.string.btn_photo), false, v -> onButton("photo"));
-        recBtn = button(tr(R.string.btn_rec), true, v -> onButton("record"));
-        freezeBtn = button(tr(R.string.btn_freeze), false, v -> command("freeze", null));
-        Button settings = button(tr(R.string.btn_settings), false, v -> showSettings());
-        for (Button b : new Button[]{photo, recBtn, freezeBtn, settings}) capture.addView(b, weight());
-        controls.addView(capture);
-        controls.addView(tabBar);
-
-        LinearLayout root = new LinearLayout(this);
-        root.setBackgroundColor(PAPER);
-        root.setOrientation(LinearLayout.VERTICAL);
-        // the viewer is exactly as tall as the image (no black bands); the room left goes to big readings
-        viewerView = viewer;
-        root.addView(viewer, new LinearLayout.LayoutParams(-1, viewerHeight()));
-        bigReadings(score);
-        controls.removeView(score);
-        root.addView(score, new LinearLayout.LayoutParams(-1, 0, 1));
-        root.addView(controls);
-        panelScroll.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
-        root.addView(panelScroll);
-        setContentView(root);
-        sheet = null;
-        panelHeight = (int) (getResources().getDisplayMetrics().heightPixels * 0.34f);
-        this.panelScroll = panelScroll;
-        openTab(tab);
+        ImageView set = new ImageView(this);
+        set.setImageResource(R.drawable.ic_settings);
+        set.setScaleType(ImageView.ScaleType.CENTER);
+        set.setBackground(Look.touch(Look.GLASS, dp(22)));
+        set.setContentDescription(tr(R.string.btn_settings));
+        set.setOnClickListener(v -> showSettings(-1));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP | Gravity.START);
+        lp.setMargins(dp(14), dp(14), 0, 0);
+        box.addView(set, lp);
+        if (live != null) {
+            LinearLayout two = new LinearLayout(this);
+            two.setBackground(Look.shape(Look.GLASS, dp(22)));
+            flatBtn = button(tr(R.string.view_flat), v -> relief(false));
+            reliefBtn = button(tr(R.string.view_relief), v -> relief(true));
+            for (TextView b : new TextView[]{flatBtn, reliefBtn}) { b.setPadding(dp(16), 0, dp(16), 0); two.addView(b, new LinearLayout.LayoutParams(-2, dp(44))); }
+            lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+            lp.setMargins(0, dp(14), dp(14), 0);
+            box.addView(two, lp);
+        }
+        notice = text(14, Look.INK);
+        notice.setTypeface(Look.strong);
+        notice.setGravity(Gravity.CENTER);
+        notice.setBackground(Look.shape(Look.GLASS, dp(14)));
+        notice.setPadding(dp(14), dp(7), dp(14), dp(7));
+        lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.setMargins(dp(14), 0, dp(14), dp(66));
+        box.addView(notice, lp);
+        return box;
     }
 
-    private View sheet;   // landscape: the translucent side sheet with the tabs
-    private View viewerView;
-    private int viewerAspect;   // outW * 1000 + outH the viewer was sized for
-
-    /** Portrait: image height at full width, capped so the controls always fit. */
-    private int viewerHeight() {
-        int w = getResources().getDisplayMetrics().widthPixels, h = getResources().getDisplayMetrics().heightPixels;
-        viewerAspect = th.outW() * 1000 + th.outH();
-        return Math.min(w * th.outH() / th.outW(), (int) (h * 0.58f));
+    private void portraitLayout(FrameLayout root, View viewer, LinearLayout strip, View[] tools) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(viewer, new LinearLayout.LayoutParams(-1, 0, 1));
+        col.addView(ruler, new LinearLayout.LayoutParams(-1, dp(44)));
+        col.addView(panelScroll, new LinearLayout.LayoutParams(-1, -2));
+        strip.setBackground(Look.shape(Look.PANEL, dp(22)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(44));
+        lp.setMargins(dp(14), dp(10), dp(14), dp(6));
+        col.addView(strip, lp);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        for (View t : tools) {
+            if (t instanceof TextView) row.addView(t, new LinearLayout.LayoutParams(0, dp(60), 1));
+            else row.addView(t, new LinearLayout.LayoutParams(dp(72), dp(72)));
+        }
+        lp = new LinearLayout.LayoutParams(-1, dp(76));
+        lp.setMargins(dp(8), 0, dp(8), dp(10));
+        col.addView(row, lp);
+        root.addView(col, new FrameLayout.LayoutParams(-1, -1));
     }
 
-    /** Portrait readings as a 2x2 grid of large figures filling the space under the image. */
-    private void bigReadings(LinearLayout score) {
-        java.util.List<View> cells = new java.util.ArrayList<>();
-        for (int i = 0; i < score.getChildCount(); i++) cells.add(score.getChildAt(i));
-        score.removeAllViews();
-        score.setOrientation(LinearLayout.VERTICAL);
-        score.setPadding(dp(16), dp(4), dp(16), dp(4));
-        for (int r = 0; r < 2; r++) {
-            LinearLayout row = new LinearLayout(this);
-            for (int c = 0; c < 2; c++) {
-                LinearLayout cell = (LinearLayout) cells.get(r * 2 + c);
-                cell.setOrientation(LinearLayout.VERTICAL);
-                cell.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                ((TextView) cell.getChildAt(0)).setTextSize(13);
-                ((TextView) cell.getChildAt(1)).setTextSize(30);
-                row.addView(cell, new LinearLayout.LayoutParams(0, -1, 1));
-            }
-            score.addView(row, new LinearLayout.LayoutParams(-1, 0, 1));
-        }
-    }
+    private LinearLayout side;   // landscape: the readings on the left
 
-    /**
-     * Landscape is a camera: the image fills the screen, the controls float over it. A column of round
-     * buttons on the right (settings, freeze, shutter, record), the readings top left, and the
-     * tabs in a translucent sheet that slides over the image only when asked for.
-     */
-    private void buildCameraLayout(View viewer, LinearLayout score, LinearLayout tabBar, ScrollView panelScroll) {
-        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
-        root.setBackgroundColor(0xff000000);
-        root.addView(viewer, new android.widget.FrameLayout.LayoutParams(-1, -1));
-
-        int col = dp(124);
-        // readings, big, stacked down the left band the 4:3 image leaves free: nothing covers the picture
-        score.setOrientation(LinearLayout.VERTICAL);
-        float dens = getResources().getDisplayMetrics().density;
-        int screenW = getResources().getDisplayMetrics().widthPixels, screenH = getResources().getDisplayMetrics().heightPixels;
-        int band = Math.max(dp(110), (screenW - col - screenH * 4 / 3) / 2 - dp(8));   // free width left of a 4:3 image
-        for (int i = 0; i < score.getChildCount(); i++) {
-            LinearLayout c = (LinearLayout) score.getChildAt(i);
-            c.setOrientation(LinearLayout.VERTICAL);
-            c.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            c.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));   // four equal rows over the full height
-            TextView label = (TextView) c.getChildAt(0), value = (TextView) c.getChildAt(1);
-            label.setTextSize(13);
-            value.setTextSize(Math.min(34, band / dens / 4.2f));   // as large as the band allows for "123.4"
+    /** Landscape is a camera: readings and modes on the left, the scale and the buttons on the right, the panel over the image. */
+    private void landscapeLayout(FrameLayout root, FrameLayout viewer, LinearLayout strip, View[] tools) {
+        LinearLayout row = new LinearLayout(this);
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setPadding(dp(14), dp(12), 0, dp(8));
+        side = new LinearLayout(this);
+        side.setOrientation(LinearLayout.VERTICAL);
+        left.addView(side, new LinearLayout.LayoutParams(-1, 0, 1));
+        strip.setOrientation(LinearLayout.VERTICAL);
+        for (TextView m : modes) { m.setPadding(dp(14), 0, dp(14), 0); m.getLayoutParams().height = dp(42); }
+        left.addView(strip, new LinearLayout.LayoutParams(-1, -2));
+        row.addView(left, new LinearLayout.LayoutParams(dp(138), -1));
+        row.addView(viewer, new LinearLayout.LayoutParams(0, -1, 1));
+        row.addView(ruler, new LinearLayout.LayoutParams(dp(56), -1));
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        right.setGravity(Gravity.CENTER_HORIZONTAL);
+        right.setPadding(0, dp(8), dp(4), dp(8));
+        for (int i = 0; i < tools.length; i++) {
+            right.addView(tools[i], tools[i] instanceof TextView ? new LinearLayout.LayoutParams(-1, dp(54)) : new LinearLayout.LayoutParams(dp(68), dp(68)));
+            if (i < tools.length - 1) right.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
         }
-        score.setPadding(dp(14), dp(16), dp(8), dp(16));
-        android.widget.FrameLayout.LayoutParams sp = new android.widget.FrameLayout.LayoutParams(band, -1, android.view.Gravity.START);
-        root.addView(score, sp);
-        stats.setBackground(glass(dp(10)));
-        stats.setPadding(dp(12), dp(4), dp(12), dp(4));
-        android.widget.FrameLayout.LayoutParams tp = new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.BOTTOM | android.view.Gravity.START);
-        tp.setMargins(dp(12), 0, 0, dp(12));
-        root.addView(stats, tp);
-
-        // the button column
-        LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        column.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
-        column.setBackgroundColor(PAPER);
-        column.setPadding(0, dp(12), 0, dp(12));
-        // Arcade press surfaces with text labels (no symbol icons); Photo is the one filled control
-        Button settings = button(tr(R.string.btn_settings), false, v -> showSettings());
-        freezeBtn = button(tr(R.string.btn_freeze), false, v -> command("freeze", null));
-        Button shutter = button(tr(R.string.btn_photo), true, v -> onButton("photo"));
-        recBtn = button(tr(R.string.btn_rec), false, v -> onButton("record"));
-        View[] order = {settings, freezeBtn, shutter, recBtn};
-        for (int i = 0; i < order.length; i++) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(order[i] == shutter ? 64 : 52));
-            lp.setMargins(dp(10), 0, dp(6), 0);
-            column.addView(order[i], lp);
-            if (i < order.length - 1) column.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));   // even spacing
-        }
-        root.addView(column, new android.widget.FrameLayout.LayoutParams(col, -1, android.view.Gravity.END));
-
-        // the side sheet: the open tab's panel, faded over the image
-        LinearLayout sh = new LinearLayout(this);
-        sh.setOrientation(LinearLayout.VERTICAL);
-        sh.setBackgroundColor(0xb30f0415);   // faded: the image stays visible behind the panel
-        sh.addView(panelScroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        android.widget.FrameLayout.LayoutParams shp = new android.widget.FrameLayout.LayoutParams(
-                (int) (getResources().getDisplayMetrics().widthPixels * 0.42f), -1, android.view.Gravity.END);
-        shp.rightMargin = col;
-        shp.bottomMargin = dp(64);   // above the mode strip
-        root.addView(sh, shp);
-        // the tabs as a camera mode strip at the bottom of the image: tap to open, tap again to close
-        tabBar.setBackground(glass(dp(24)));
-        tabBar.setPadding(dp(6), 0, dp(6), 0);
-        for (Button t : tabs) {
-            t.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(44)));
-            t.setPadding(dp(16), 0, dp(16), 0);
-            t.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);   // as wide as its text here
-            t.setTextSize(14);
-            t.setMinWidth(0);
-        }
-        android.widget.FrameLayout.LayoutParams tbp = new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
-        tbp.bottomMargin = dp(10);
-        tbp.rightMargin = col;
-        root.addView(tabBar, tbp);
-        sheet = sh;
+        row.addView(right, new LinearLayout.LayoutParams(dp(88), -1));
+        panelScroll.setBackground(Look.shape(0xe61e2123, dp(16)));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(320), -1, Gravity.END);
+        lp.topMargin = dp(66);   // under the flat/relief switch
+        viewer.addView(panelScroll, lp);
+        root.addView(row, new FrameLayout.LayoutParams(-1, -1));
         // the image may run under a notch or a camera hole, readings and buttons may not
         if (Build.VERSION.SDK_INT >= 28) root.setOnApplyWindowInsetsListener((v, in) -> {
             android.view.DisplayCutout cut = in.getDisplayCutout();
-            int l = cut == null ? 0 : cut.getSafeInsetLeft(), r = cut == null ? 0 : cut.getSafeInsetRight();
-            score.setPadding(dp(14) + l, dp(16), dp(8), dp(16));
-            sp.width = band + l;
-            tp.leftMargin = dp(12) + l;
-            column.setPadding(0, dp(12), r, dp(12));
-            column.getLayoutParams().width = col + r;
-            shp.rightMargin = tbp.rightMargin = col + r;
-            v.requestLayout();
+            row.setPadding(cut == null ? 0 : cut.getSafeInsetLeft(), 0, cut == null ? 0 : cut.getSafeInsetRight(), 0);
             return in;
         });
-        setContentView(root);
-        this.panelScroll = panelScroll;
-        openTab(tab);
     }
 
-    /** Dark translucent rounded backing for text over the image. */
-    private Drawable glass(int radius) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(0xa6000000);
-        g.setCornerRadius(radius);
-        return g;
+    /** Until there is an image: the lens, cold while no camera is there and glowing while it calibrates. */
+    private View connectScreen() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(landscape ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable light = new android.graphics.drawable.GradientDrawable();
+        light.setGradientType(android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT);
+        light.setColors(new int[]{0xff434a4f, 0xff2c3134, Look.BG});
+        light.setGradientCenter(0.34f, 0.22f);
+        light.setGradientRadius(Math.max(getResources().getDisplayMetrics().widthPixels, getResources().getDisplayMetrics().heightPixels) * 0.75f);
+        box.setBackground(light);
+        box.setClickable(true);   // nothing underneath answers
+        FrameLayout lens = new FrameLayout(this);
+        ImageView cold = new ImageView(this);
+        hotLens = new ImageView(this);
+        cold.setImageResource(R.drawable.lens_cold);
+        hotLens.setImageResource(R.drawable.lens_hot);
+        hotLens.setAlpha(0f);
+        for (ImageView v : new ImageView[]{cold, hotLens}) { v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); lens.addView(v, new FrameLayout.LayoutParams(-1, -1)); }
+        LinearLayout.LayoutParams lp = landscape ? new LinearLayout.LayoutParams(0, -1, 1) : new LinearLayout.LayoutParams(-1, 0, 1);
+        lp.setMargins(dp(24), dp(24), dp(24), dp(12));
+        box.addView(lens, lp);
+
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(dp(24), 0, dp(24), dp(20));
+        connectTitle = text(32, Look.INK);
+        connectTitle.setTypeface(Look.strong);
+        connectTitle.setMinLines(landscape ? 1 : 2);
+        connectTitle.setGravity(Gravity.BOTTOM);
+        connectText = text(16, Look.MUTED);
+        connectText.setMinLines(3);
+        words.addView(connectTitle);
+        words.addView(connectText);
+        TextView help = button(tr(R.string.connect_help), v -> new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(R.string.connect_help).setMessage(tr(R.string.help_text, e.status)).setPositiveButton(android.R.string.ok, null)
+                .setNeutralButton(R.string.battery_app_settings, (d, w) -> openAppSettings()).show());
+        help.setBackground(Look.touch(Look.RAISED, dp(26)));
+        lp = new LinearLayout.LayoutParams(-1, dp(52));
+        lp.topMargin = dp(20);
+        words.addView(help, lp);
+        TextView set = button(tr(R.string.btn_settings), v -> showSettings(-1));
+        set.setTextColor(Look.MUTED);
+        lp = new LinearLayout.LayoutParams(-1, dp(48));
+        lp.topMargin = dp(4);
+        words.addView(set, lp);
+        history = button(tr(R.string.tab_monitor), v -> { if (mode() != MONITOR) mode(MONITOR); update(); });
+        words.addView(history, new LinearLayout.LayoutParams(-1, dp(48)));
+        box.addView(words, landscape ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2));
+        return box;
     }
 
-    /** Round camera button; the shutter is a white ring around an ember disc. */
-    private Button round(String label, int sizeDp, boolean shutter, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextSize(shutter ? 0 : 18);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setTextColor(INK);
-        b.setStateListAnimator(null);
-        b.setPadding(0, 0, 0, 0);
-        b.setMinWidth(0);
-        b.setMinHeight(0);
-        GradientDrawable face = new GradientDrawable();
-        face.setShape(GradientDrawable.OVAL);
-        face.setColor(shutter ? EMBER : 0x80000000);
-        face.setStroke(dp(shutter ? 5 : 2), shutter ? 0xffffffff : INK);
-        GradientDrawable down = new GradientDrawable();
-        down.setShape(GradientDrawable.OVAL);
-        down.setColor(shutter ? 0xffffffff : 0xcc000000);
-        down.setStroke(dp(shutter ? 5 : 2), ACID);
-        StateListDrawable st = new StateListDrawable();
-        st.addState(new int[]{android.R.attr.state_pressed}, down);
-        st.addState(new int[]{}, face);
-        b.setBackground(st);
-        b.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
-        b.setOnClickListener(l);
-        b.setContentDescription(shutter ? tr(R.string.btn_photo) : label);
+    /** The white shutter. */
+    private View shutterButton() {
+        ImageView b = new ImageView(this);
+        android.graphics.drawable.GradientDrawable ring = Look.shape(0, dp(36)), disc = Look.shape(Look.INK, dp(36));
+        ring.setStroke(dp(3), Look.INK);
+        android.graphics.drawable.LayerDrawable face = new android.graphics.drawable.LayerDrawable(new Drawable[]{ring, disc});
+        face.setLayerInset(1, dp(7), dp(7), dp(7), dp(7));
+        b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x66000000), face, Look.shape(Look.INK, dp(36))));
+        b.setFocusable(true);
+        b.setContentDescription(tr(R.string.desc_photo));
+        b.setOnClickListener(v -> onButton("photo"));
         return b;
     }
 
-    private ScrollView panelScroll;
-    private int panelHeight;
+    /** An icon over its name. */
+    private TextView tool(int label, int icon, View.OnClickListener l) {
+        TextView t = button(tr(label), l);
+        t.setTypeface(Look.text);
+        t.setPadding(0, dp(6), 0, dp(4));
+        t.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
+        t.setCompoundDrawablePadding(dp(4));
+        oneLine(t, 12);
+        return t;
+    }
 
-    private LinearLayout.LayoutParams weight() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-        lp.rightMargin = dp(8);
-        lp.topMargin = dp(6);
-        lp.bottomMargin = dp(4);
-        return lp;
+    TextView button(String label, View.OnClickListener l) {
+        TextView b = new TextView(this);
+        b.setText(label);
+        b.setTextColor(Look.INK);
+        b.setTypeface(Look.strong);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(Look.touch(0, dp(22)));
+        b.setPadding(dp(6), 0, dp(6), 0);
+        b.setFocusable(true);
+        oneLine(b, 14);
+        b.setOnClickListener(l);
+        b.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View v, android.view.accessibility.AccessibilityNodeInfo n) {
+                super.onInitializeAccessibilityNodeInfo(v, n);
+                n.setClassName("android.widget.Button");
+            }
+        });
+        return b;
     }
 
     /** Small screens, large system fonts and long words shrink the label instead of cutting it. */
     private void oneLine(TextView t, int sp) {
+        t.setTextSize(sp);
         t.setMaxLines(1);
         t.setAutoSizeTextTypeUniformWithConfiguration(dp(8), Math.max(dp(9), Math.round(sp * getResources().getDisplayMetrics().scaledDensity)),
                 1, android.util.TypedValue.COMPLEX_UNIT_PX);
     }
 
-    private Button button(String label, boolean filled, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextSize(13);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setTextColor(filled ? PAPER : INK);
-        b.setBackground(press(filled));
-        b.setStateListAnimator(null);
-        b.setMinHeight(dp(48));
-        b.setPadding(dp(3), 0, dp(7), 0);
-        oneLine(b, 13);
-        b.setOnClickListener(l);
-        return b;
+    TextView text(int sp, int color) {
+        TextView t = new TextView(this);
+        t.setTextColor(color);
+        t.setTextSize(sp);
+        t.setTypeface(Look.text);
+        t.setFontFeatureSettings("tnum");
+        t.setLineSpacing(0, 1.12f);
+        return t;
     }
 
-    /** Opens a tab in the bottom panel, or closes the panel (-1) to give the image the room. */
-    private void openTab(int n) {
-        tab = n;
-        for (int i = 0; i < 4; i++) {
-            boolean on = i == n;
-            if (sheet != null) {   // mode strip over the image: the open tab in ember, the others plain
-                tabs[i].setTextColor(on ? EMBER : INK);
-                tabs[i].setBackgroundColor(0);
-            } else {
-                tabs[i].setTextColor(on ? PAPER : INK);
-                tabs[i].setBackgroundColor(on ? EMBER : PAPER_2);
+    /** Chosen: light with dark text; not chosen: the given color. */
+    private void chosen(TextView b, boolean on, int off, float radius) {
+        if (b == null || b.isSelected() == on && b.getTag() != null) return;
+        b.setTag(Boolean.TRUE);
+        b.setSelected(on);
+        b.setTextColor(on ? Look.BG : Look.INK);
+        b.setBackground(Look.touch(on ? Look.INK : off, radius));
+        for (Drawable d : b.getCompoundDrawables()) if (d != null) d.mutate().setTint(on ? Look.BG : Look.INK);
+    }
+
+    private static void set(TextView t, CharSequence s) { if (!s.toString().contentEquals(t.getText())) t.setText(s); }
+
+    private static void show(View v, boolean on) { if ((v.getVisibility() == View.VISIBLE) != on) v.setVisibility(on ? View.VISIBLE : View.GONE); }
+
+    // --- modes ---------------------------------------------------------------------------
+
+    /** The mode on screen. Building and electrical are engine settings, the web page may switch them too. */
+    private int mode() { return monitorTab ? MONITOR : th.buildingOn ? BUILDING : th.elecOn ? ELECTRICAL : MEASURE; }
+
+    /** Opens a mode; the open one again closes its panel, for the largest image. */
+    private void mode(int m) {
+        if (m == mode()) panelOpen = !panelOpen;
+        else {
+            panelOpen = true;
+            monitorTab = m == MONITOR;
+            if (m != MONITOR) {
+                trySet("buildingOn", m == BUILDING ? "1" : "0");
+                trySet("elecOn", m == ELECTRICAL ? "1" : "0");
             }
         }
+        shownMode = -1;
+        update();
+    }
+
+    private void relief(boolean on) {
+        if (live == null || on && !live.canRelief()) return;
+        relief = on;
+        if (on) areaMode = false;
+        live.relief(on, true);
+        shownMode = -1;
+        update();
+    }
+
+    private void areas() {
+        if (!areaMode && relief) relief(false);   // boxes are drawn on the flat image
+        areaMode = !areaMode;
+    }
+
+    private void buildPanel(int mode) {
         panel.removeAllViews();
-        paletteBtn = highBtn = lowBtn = contrastBtn = areasBtn = monitorBtn = buildingBtn = elecBtn = refBtn = null;
-        airS = rhS = outS = loadS = null;
-        trend = null;
-        panelText = null;
-        if (sheet != null) {   // landscape: a faded sheet that fades in over the image and out again
-            View sh = sheet;
-            sh.animate().cancel();
-            if (n < 0) sh.animate().alpha(0).setDuration(160).withEndAction(() -> sh.setVisibility(View.GONE)).start();
-            else {
-                if (sh.getVisibility() != View.VISIBLE) { sh.setAlpha(0); sh.setVisibility(View.VISIBLE); }
-                sh.animate().alpha(1).setDuration(160).start();
-            }
+        panel.setPadding(dp(20), dp(landscape ? 12 : 4), dp(20), dp(landscape ? 12 : 0));
+        if (side != null && landscape) { side.removeAllViews(); sideReadings(); }
+        if (landscape) {   // over the relief only a small panel at the bottom, over the flat image the whole side
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) panelScroll.getLayoutParams();
+            lp.height = mode == MEASURE ? -2 : -1;
+            lp.gravity = Gravity.END | (mode == MEASURE ? Gravity.BOTTOM : Gravity.TOP);
+            panelScroll.requestLayout();
         }
-        else panelScroll.getLayoutParams().height = n < 0 ? 0 : panelHeight;
-        panelScroll.requestLayout();
-        if (n < 0) return;
-        switch (n) {
-            case 0: {   // measure
-                LinearLayout r1 = row(), r2 = row(), r3 = row();
-                paletteBtn = button(tr(R.string.btn_palette), false, v -> safeRun("palette", null));
-                contrastBtn = button(tr(R.string.btn_contrast), false, v -> trySet("equalize", th.equalize ? "0" : "1"));
-                Button ffc = button(tr(R.string.btn_ffc), false, v -> safeRun("ffc", null));
-                r1.addView(paletteBtn, weight()); r1.addView(contrastBtn, weight()); r1.addView(ffc, weight());
-                highBtn = button("−15…150 °C", false, v -> safeRun("gain", "1"));
-                lowBtn = button("50…550 °C", false, v -> safeRun("gain", "0"));
-                r2.addView(highBtn, weight()); r2.addView(lowBtn, weight());
-                areasBtn = button(tr(R.string.btn_areas), false, v -> areaMode = !areaMode);
-                Button clear = button(tr(R.string.btn_clear_areas), false, v -> safeRun("region", "clear"));
-                Button mirror = button(tr(R.string.btn_mirror), false, v -> safeRun("mirror", null));
-                r3.addView(areasBtn, weight()); r3.addView(clear, weight());
-                LinearLayout r4 = row();
-                r4.addView(button(tr(R.string.btn_rotate90), false, v -> safeRun("rotate", null)), weight());
-                r4.addView(mirror, weight());
-                note(tr(R.string.note_range));
-                panelText = text(13, INK);
-                panel.addView(panelText);
-                break;
-            }
-            case 1: {   // pro
-                LinearLayout r = row();
-                buildingBtn = button(tr(R.string.btn_building), false, v -> trySet("buildingOn", th.buildingOn ? "0" : "1"));
-                elecBtn = button(tr(R.string.btn_electrical), false, v -> trySet("elecOn", th.elecOn ? "0" : "1"));
-                r.addView(buildingBtn, weight()); r.addView(elecBtn, weight());
-                panelText = text(13, INK);
-                panel.addView(panelText);
-                airS = new Stepper(tr(R.string.pro_air), "airC", true, 0, -40, 600);
-                rhS = new Stepper(tr(R.string.pro_rh), "rh", false, 1, 1, 100);
-                outS = new Stepper(tr(R.string.pro_out), "outC", true, 0, -40, 600);
-                loadS = new Stepper(tr(R.string.pro_load), "load", false, 5, 10, 100);
-                refBtn = button("", false, v -> trySet("elecRef", th.elecVsAmbient ? "area1" : "ambient"));
-                row().addView(refBtn, weight());
-                note(tr(R.string.note_pro));
-                break;
-            }
-            case 2: {   // monitor
-                LinearLayout r = row();
-                monitorBtn = button(tr(R.string.btn_start_monitoring), false, v -> onButton("monitor"));
-                r.addView(monitorBtn, weight());
-                panelText = text(13, INK);
-                panel.addView(panelText);
-                trend = new TrendView(this);
-                trendKey = -1;
-                panel.addView(trend, new LinearLayout.LayoutParams(-1, dp(170)));
-                break;
-            }
-            default: {  // info
-                panelText = text(13, INK);
-                panel.addView(panelText);
-            }
+        Runnable readings = show;
+        if (!landscape) readings = () -> { };
+        show(panelScroll, panelOpen && !(landscape && mode == MEASURE && !relief));
+        switch (mode) {
+            case BUILDING: buildingPanel(); break;
+            case ELECTRICAL: electricalPanel(); break;
+            case MONITOR: monitorPanel(); break;
+            default: if (relief) thresholdPanel(); else if (!landscape) measurePanel(); else show = () -> { };
         }
+        Runnable mine = show, more = readings;
+        show = () -> { more.run(); mine.run(); };
+        panelScroll.scrollTo(0, 0);
     }
 
-    private LinearLayout row() {
+    private TextView figure(LinearLayout to, int sp) {
+        TextView v = text(sp, Look.INK);
+        v.setTypeface(Look.figure);
+        v.setIncludeFontPadding(false);
+        v.setLineSpacing(0, 1);
+        v.setMaxLines(1);
+        to.addView(v);
+        return v;
+    }
+
+    private String unit() { return th.fahrenheit ? " °F" : " °C"; }
+
+    /** A large figure with a small unit. */
+    private CharSequence large(String number) {
+        android.text.SpannableString s = new android.text.SpannableString(number + unit());
+        s.setSpan(new android.text.style.RelativeSizeSpan(0.32f), number.length(), s.length(), 0);
+        s.setSpan(new android.text.style.ForegroundColorSpan(Look.MUTED), number.length(), s.length(), 0);
+        return s;
+    }
+
+    private boolean on() { return th.frames > 0 && !th.warming; }
+
+    private String num(float c) { return on() ? th.num(c) : "--"; }
+
+    private LinearLayout column() { LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); return c; }
+
+    /** Label, dot in the color the palette gives to the reading, reading. */
+    private TextView[] stat(LinearLayout to, int label) {
         LinearLayout r = new LinearLayout(this);
-        r.setBaselineAligned(false);   // a shrunk label must not push its button down
-        panel.addView(r);
-        return r;
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        TextView dot = new TextView(this), l = text(14, Look.MUTED), v = text(20, Look.INK);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(10), dp(10));
+        lp.rightMargin = dp(9);
+        r.addView(dot, lp);
+        l.setText(label);
+        r.addView(l, new LinearLayout.LayoutParams(-2, -2));
+        l.setMinWidth(dp(50));
+        v.setTypeface(Look.strong);
+        v.setIncludeFontPadding(false);
+        r.addView(v);
+        lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.topMargin = dp(5);
+        to.addView(r, lp);
+        return new TextView[]{dot, v};
     }
 
-    private void note(String t) {
-        TextView v = text(12, MUTED);
-        v.setText(t);
-        panel.addView(v);
+    private void stat(TextView[] s, float c) {
+        set(s[1], num(c));
+        int i = Math.max(0, Math.min(255, (int) th.index(c))), color = th.lut()[i];
+        if (s[0].getTag() instanceof Integer && (int) s[0].getTag() == color) return;
+        s[0].setTag(color);
+        android.graphics.drawable.GradientDrawable g = Look.shape(color, dp(5));
+        g.setStroke(1, 0x80ffffff);
+        s[0].setBackground(g);
     }
 
-    private void selected(Button b, boolean on) {
-        if (b == null) return;
-        b.setTextColor(on ? PAPER : INK);
-        b.setBackground(press(on));
+    /** Portrait, flat image: the measured point large, the extremes beside it. */
+    private void measurePanel() {
+        LinearLayout row = new LinearLayout(this), left = column(), right = column();
+        row.setGravity(Gravity.BOTTOM);
+        TextView label = text(14, Look.MUTED);
+        label.setText(R.string.lbl_spot);
+        left.addView(label);
+        TextView hero = figure(left, 64);
+        oneLine(hero, 64);
+        row.addView(left, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView[] max = stat(right, R.string.lbl_max), min = stat(right, R.string.lbl_min), mid = stat(right, R.string.lbl_center);
+        row.addView(right);
+        panel.addView(row, new LinearLayout.LayoutParams(-1, dp(94)));
+        TextView areas = areaLines();
+        show = () -> {
+            set(hero, large(num(th.spot)));
+            stat(max, th.max); stat(min, th.min); stat(mid, th.center);
+            areaLines(areas);
+        };
     }
 
-    /** A "label − value +" row for a Pro setting. Temperatures show in the current unit; the engine stores Celsius. */
-    private final class Stepper {
-        final LinearLayout row = row();
-        final TextView value = text(14, INK);
-        final String label, key;
-        final boolean temp;
-        final float step, lo, hi;   // step in %, only for non-temperature values; lo/hi in the engine's unit
+    /** Landscape: the readings stay on the left in every mode. */
+    private void sideReadings() {
+        TextView label = text(14, Look.MUTED);
+        label.setText(R.string.lbl_spot);
+        side.addView(label);
+        TextView hero = figure(side, 42);
+        oneLine(hero, 42);
+        TextView[] max = stat(side, R.string.lbl_max), min = stat(side, R.string.lbl_min), mid = stat(side, R.string.lbl_center);
+        show = () -> { set(hero, num(th.spot)); stat(max, th.max); stat(min, th.min); stat(mid, th.center); };
+    }
 
-        Stepper(String label, String key, boolean temp, float step, float lo, float hi) {
-            this.label = label; this.key = key; this.temp = temp; this.step = step; this.lo = lo; this.hi = hi;
-            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            TextView l = text(14, MUTED);
-            l.setText(label);
-            row.addView(l, new LinearLayout.LayoutParams(0, -2, 1));
-            row.addView(stepButton("−", R.string.desc_less, -1));
-            value.setGravity(android.view.Gravity.CENTER);
-            value.setMinWidth(dp(72));
-            value.setMinHeight(dp(48));
-            value.setOnClickListener(v -> edit());
-            row.addView(value);
-            row.addView(stepButton("+", R.string.desc_more, 1));
+    /** Relief: the glass is the alarm threshold. */
+    private void thresholdPanel() {
+        LinearLayout row = new LinearLayout(this), left = column(), right = column();
+        row.setGravity(Gravity.BOTTOM);
+        TextView label = text(14, Look.MUTED);
+        label.setText(R.string.set_threshold);
+        left.addView(label);
+        TextView hero = figure(left, landscape ? 48 : 64);
+        oneLine(hero, landscape ? 48 : 64);
+        hero.setOnClickListener(v -> askValue(tr(R.string.set_threshold), "alarmC", th.alarmC, true));
+        row.addView(left, new LinearLayout.LayoutParams(0, -2, 1));
+        right.setGravity(Gravity.END);
+        TextView share = text(14, Look.MUTED);
+        right.addView(share, new LinearLayout.LayoutParams(-2, -2));
+        TextView alarm = button("", v -> { trySet("alarmOn", th.alarmOn ? "0" : "1"); if (th.alarmOn) askNotifications(); });
+        alarm.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_alarm, 0, 0, 0);
+        alarm.setCompoundDrawablePadding(dp(7));
+        alarm.setPadding(dp(12), 0, dp(16), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(44));
+        lp.topMargin = dp(8);
+        right.addView(alarm, lp);
+        row.addView(right);
+        panel.addView(row, new LinearLayout.LayoutParams(-1, landscape ? -2 : dp(94)));
+        TextView areas = areaLines();
+        show = () -> {
+            set(hero, large(th.num(th.alarmC)));
+            set(share, tr(R.string.above_glass) + "  " + (on() ? percent(th.above(th.alarmC)) : "--"));
+            set(alarm, tr(th.alarmOn ? R.string.alarm_active : R.string.alarm_set));
+            chosen(alarm, th.alarmOn, Look.RAISED, dp(22));
+            areaLines(areas);
+        };
+    }
+
+    private static String percent(float share) { return String.format(Thermal.locale(), share < 0.1f ? "%.1f\u00a0%%" : "%.0f\u00a0%%", share * 100); }
+
+    private TextView title() {
+        TextView t = text(23, Look.INK);
+        t.setTypeface(Look.strong);
+        t.setLineSpacing(0, 1);
+        panel.addView(t);
+        return t;
+    }
+
+    private TextView note(int sp, int color, int top) {
+        TextView t = text(sp, color);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(top);
+        panel.addView(t, lp);
+        return t;
+    }
+
+    /** One line per area; hidden while there are none. */
+    private TextView areaLines() { return note(13, Look.MUTED, 8); }
+
+    private void areaLines(TextView t) {
+        float[][] rs = th.regionStats;
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < rs.length; i++) {
+            if (i > 0) s.append('\n');
+            s.append(tr(R.string.region_line, i + 1, th.num(rs[i][0]), th.num(rs[i][1]), th.num(rs[i][2])));
+            if (!Float.isNaN(rs[i][6])) s.append(tr(R.string.region_rh, percent(rs[i][6] / 100)));
+            if (th.buildingOn && !Float.isNaN(rs[i][3])) s.append(String.format(Thermal.locale(), "  fRsi %.2f", rs[i][3])).append(rs[i][3] < th.fRsiReq ? tr(R.string.risk) : "");
+            if (th.elecOn && !Float.isNaN(rs[i][4])) s.append("  ΔT ").append(th.delta(rs[i][4])).append(th.loadPct < 100 && !Float.isNaN(rs[i][7]) ? " (" + tr(R.string.e_full, th.delta(rs[i][7])).trim() + ")" : "")
+                    .append(": ").append(getResources().getStringArray(R.array.severity)[Math.max(0, (int) rs[i][5])]);
         }
+        set(t, s);
+        show(t, s.length() > 0);
+    }
 
-        private Button stepButton(String sign, int desc, int dir) {
-            Button b = button(sign, false, v -> bump(dir));
-            b.setMinWidth(dp(48));
-            b.setContentDescription(tr(desc, label));
-            return b;
+    // values set with the ring: one is chosen, the ring turns it
+    private static final String[] AIR = {"airC", "rh", "outC"}, LOAD = {"load"}, LOAD_AIR = {"load", "airC"};
+    private String turning = "rh";
+
+    private float value(String key) { return key.equals("airC") ? th.airC : key.equals("rh") ? th.rh : key.equals("outC") ? th.outC : th.loadPct; }
+
+    private int valueName(String key) { return key.equals("airC") ? R.string.pro_air : key.equals("rh") ? R.string.pro_rh : key.equals("outC") ? R.string.pro_out : R.string.pro_load; }
+
+    private static boolean isTemp(String key) { return key.endsWith("C"); }
+
+    /** Buttons for the values and the ring under them; tap the chosen value again to type it. */
+    private Runnable values(String[] keys) {
+        LinearLayout row = new LinearLayout(this);
+        TextView[] b = new TextView[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            String key = keys[i];
+            b[i] = button("", v -> { if (turning.equals(key)) askValue(tr(valueName(key)), key, value(key), isTemp(key)); else turning = key; });
+            b[i].setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
+            b[i].setTextSize(13);
+            b[i].setMaxLines(2);
+            b[i].setTypeface(Look.text);
+            b[i].setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            b[i].setPadding(dp(12), 0, dp(6), 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(56), 1);
+            if (i > 0) lp.leftMargin = dp(8);
+            row.addView(b[i], lp);
         }
-
-        float current() { return key.equals("airC") ? th.airC : key.equals("rh") ? th.rh : key.equals("outC") ? th.outC : th.loadPct; }
-        float shown(float v) { return temp && th.fahrenheit ? v * 9 / 5 + 32 : v; }
-        float toEngine(float v) { return temp && th.fahrenheit ? (v - 32) * 5 / 9 : v; }
-
-        void bump(int dir) {
-            // step from the rounded displayed value so Fahrenheit steps do not drift through the Celsius store
-            float v = Math.round(shown(current()) * 10) / 10f + dir * (temp ? (th.fahrenheit ? 1 : 0.5f) : step);
-            trySet(key, String.format(Locale.US, "%.2f", toEngine(Math.max(shown(lo), Math.min(shown(hi), v)))));
-        }
-
-        void update(boolean show) {
-            row.setVisibility(show ? View.VISIBLE : View.GONE);
-            if (!show) return;
-            String t = temp ? th.fmt(current()) : String.format(Locale.US, "%.0f%%", current());
-            if (!t.contentEquals(value.getText())) value.setText(t);
-        }
-
-        void edit() {
-            LinearLayout box = new LinearLayout(MainActivity.this);
-            box.setOrientation(LinearLayout.VERTICAL);
-            box.setPadding(dp(20), dp(8), dp(20), dp(8));
-            box.setBackgroundColor(PAPER_2);
-            EditText in = field(box, label + (temp ? (th.fahrenheit ? " (°F)" : " (°C)") : " (%)"),
-                    String.format(Locale.US, temp ? "%.1f" : "%.0f", shown(current())),
-                    InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | (temp ? InputType.TYPE_NUMBER_FLAG_SIGNED : 0));
-            android.app.AlertDialog d = new android.app.AlertDialog.Builder(MainActivity.this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
-                    .setView(box).setPositiveButton(android.R.string.ok, null).setNegativeButton(android.R.string.cancel, null).show();
-            d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
-            in.selectAll();
-            d.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {   // stays open on a bad value
-                try {
-                    e.applySetting(key, String.format(Locale.US, "%.2f", toEngine(Float.parseFloat(in.getText().toString()))), true);
-                    d.dismiss();
-                } catch (RuntimeException ex) {
-                    in.setError(ex instanceof NumberFormatException ? getString(R.string.a_number) : ex.getMessage());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(12);
+        panel.addView(row, lp);
+        DialView dial = new DialView(this);
+        dial.turn = v -> trySet(turning, String.format(Locale.US, "%.2f", isTemp(turning) && th.fahrenheit ? (v - 32) * 5 / 9 : v));
+        lp = new LinearLayout.LayoutParams(-1, dp(58));
+        lp.topMargin = dp(8);
+        panel.addView(dial, lp);
+        return () -> {
+            if (!java.util.Arrays.asList(keys).contains(turning)) turning = keys[0].equals("airC") ? "rh" : keys[0];
+            for (int i = 0; i < keys.length; i++) {
+                String name = tr(valueName(keys[i])), val = isTemp(keys[i]) ? th.num(value(keys[i])) + unit() : Math.round(value(keys[i])) + " %";
+                if (!(name + "\n" + val).contentEquals(b[i].getText())) {
+                    android.text.SpannableString s = new android.text.SpannableString(name + "\n" + val);
+                    s.setSpan(new android.text.style.AbsoluteSizeSpan(17, true), name.length() + 1, s.length(), 0);
+                    s.setSpan(new Face(Look.strong), name.length() + 1, s.length(), 0);
+                    b[i].setText(s);
                 }
-            });
-        }
+                chosen(b[i], keys[i].equals(turning), Look.PANEL, dp(12));
+            }
+            boolean f = th.fahrenheit;
+            if (turning.equals("load")) dial.scale(tr(R.string.pro_load), 10, 100, 1, 10);
+            else if (turning.equals("rh")) dial.scale(tr(R.string.pro_rh), 1, 100, 1, 10);
+            else dial.scale(tr(valueName(turning)), f ? -40 : -40, f ? 140 : 60, f ? 1 : 0.5f, f ? 10 : 5);
+            dial.value(isTemp(turning) && f ? value(turning) * 9 / 5 + 32 : value(turning));
+        };
     }
+
+    /** A typeface inside a line of text (the platform's own span needs Android 9). */
+    private static final class Face extends android.text.style.MetricAffectingSpan {
+        private final android.graphics.Typeface t;
+        Face(android.graphics.Typeface t) { this.t = t; }
+        @Override public void updateDrawState(android.text.TextPaint p) { p.setTypeface(t); }
+        @Override public void updateMeasureState(android.text.TextPaint p) { p.setTypeface(t); }
+    }
+
+    /** Verdict first, then why, then the air it depends on. */
+    private void buildingPanel() {
+        TextView verdict = title(), detail = note(14, Look.MUTED, 4), keys = note(13, Look.INK, 6);
+        Runnable values = values(AIR);
+        TextView humid = note(13, Look.MUTED, 10), areas = areaLines(), help = note(13, Look.MUTED, 12);
+        humid.setTag(NOTE);
+        help.setText(R.string.set_building_help);
+        help.setPadding(0, 0, 0, dp(12));
+        help.setTag(NOTE);
+        show = () -> {
+            values.run();
+            areaLines(areas);
+            android.text.SpannableStringBuilder k = new android.text.SpannableStringBuilder();
+            key(k, Thermal.CONDENSATION_COLOR, tr(R.string.key_dew, th.fmt(th.dewC)));
+            k.append("    ");
+            key(k, Thermal.MOLD_COLOR, tr(R.string.key_mold, th.fmt(th.moldC)));
+            set(keys, k);
+            if (!on() || Float.isNaN(th.dewMargin)) { set(verdict, "--"); set(detail, ""); set(humid, ""); return; }
+            set(humid, tr(R.string.b_humid, percent(th.coldRh / 100), percent(th.spotRh / 100)));
+            set(verdict, tr(th.dewShare > 0 ? R.string.v_dew : th.moldShare > 0 ? R.string.v_mold : th.watchShare > 0 ? R.string.v_watch : R.string.v_ok));
+            set(detail, (th.moldShare > 0 ? tr(R.string.b_mold, percent(th.moldShare)) : th.watchShare > 0 ? tr(R.string.b_watch, percent(th.watchShare))
+                    : tr(R.string.b_margin, th.delta(th.dewMargin))) + " "
+                    + (th.envelopeValid && !Float.isNaN(th.fRsiMin) ? tr(R.string.b_frsi, two(th.fRsiMin), two(th.fRsiReq)) : tr(R.string.b_invalid)));
+        };
+    }
+
+    private static String two(float v) { return String.format(Thermal.locale(), "%.2f", v); }
+
+    private static void key(android.text.SpannableStringBuilder s, int color, String label) {
+        int at = s.length();
+        s.append("● ").append(label);
+        s.setSpan(new android.text.style.ForegroundColorSpan(color), at, at + 1, 0);
+    }
+
+    /** Verdict on the worst area, the severity scale, what it is compared with. */
+    private void electricalPanel() {
+        TextView verdict = title(), detail = note(14, Look.MUTED, 4);
+        LinearLayout scale = new LinearLayout(this);
+        View[] steps = new View[4];
+        for (int i = 0; i < 4; i++) {
+            steps[i] = new View(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(8), 1);
+            if (i > 0) lp.leftMargin = dp(4);
+            scale.addView(steps[i], lp);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(10);
+        panel.addView(scale, lp);
+        LinearLayout ref = new LinearLayout(this);
+        ref.setBackground(Look.shape(Look.PANEL, dp(22)));
+        TextView area = button(tr(R.string.ref_area1), v -> trySet("elecRef", "area1")), air = button(tr(R.string.pro_air), v -> trySet("elecRef", "ambient"));
+        area.setContentDescription(tr(R.string.set_ref_area1));
+        air.setContentDescription(tr(R.string.set_ref_ambient));
+        ref.addView(area, new LinearLayout.LayoutParams(0, dp(44), 1));
+        ref.addView(air, new LinearLayout.LayoutParams(0, dp(44), 1));
+        lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(12);
+        panel.addView(ref, lp);
+        boolean vsAir = th.elecVsAmbient;
+        Runnable values = values(vsAir ? LOAD_AIR : LOAD);
+        TextView areas = areaLines(), rising = note(13, Look.MUTED, 8), help = note(13, Look.MUTED, 12);
+        areas.setTag(NOTE);
+        rising.setTag(NOTE);
+        help.setText(R.string.set_elec_help);
+        help.setPadding(0, 0, 0, dp(12));
+        help.setTag(NOTE);
+        int[] level = {-1};
+        show = () -> {
+            if (th.elecVsAmbient != vsAir) { shownMode = -1; return; }   // the ambient air joins or leaves the values
+            values.run();
+            areaLines(areas);
+            show(rising, on() && th.rateAlarm > 0);
+            set(rising, tr(R.string.e_rate, th.delta(th.rate)));
+            chosen(area, !vsAir, 0, dp(22));
+            chosen(air, vsAir, 0, dp(22));
+            float[][] rs = th.regionStats;
+            int worst = -1;
+            for (int i = 0; i < rs.length; i++) if (!Float.isNaN(rs[i][4]) && (worst < 0 || rs[i][4] > rs[worst][4])) worst = i;
+            int sev = worst < 0 ? 0 : Math.max(0, (int) rs[worst][5]);
+            if (worst < 0) {
+                set(verdict, tr(R.string.e_mark));
+                set(detail, tr(rs.length == 1 && !vsAir ? R.string.elec_need_second : R.string.elec_no_areas).trim());
+            } else {
+                String than = tr(vsAir ? R.string.e_vs_air : R.string.e_vs_area);
+                set(verdict, getResources().getStringArray(R.array.severity_title)[sev]);
+                set(detail, rs[worst][4] <= 0 ? tr(R.string.e_level, worst + 1, than) : tr(R.string.e_detail, worst + 1, th.delta(rs[worst][4]), than)
+                        + (th.loadPct < 100 ? " " + tr(R.string.e_full, th.delta(rs[worst][7])) + (th.loadPct < 40 ? " " + tr(R.string.e_rough) : "") : ""));
+            }
+            if (sev == level[0]) return;
+            level[0] = sev;
+            for (int i = 0; i < 4; i++) steps[i].setBackground(Look.shape(i < sev ? Look.INK : Look.LINE, dp(4)));
+            scale.setContentDescription(tr(R.string.desc_severity, sev));
+        };
+    }
+
+    private void monitorPanel() {
+        TextView head = title(), sub = note(14, Look.MUTED, 2);
+        TrendView trend = new TrendView(this, e);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(landscape ? 150 : 172));
+        lp.topMargin = dp(6);
+        panel.addView(trend, lp);
+        TextView go = button("", v -> onButton("monitor"));
+        go.setBackground(Look.touch(Look.RAISED, dp(24)));
+        lp = new LinearLayout.LayoutParams(-1, dp(48));
+        lp.topMargin = dp(8);
+        panel.addView(go, lp);
+        long[] shown = {-1};
+        show = () -> {
+            boolean run = e.monitor.active();
+            long min = (System.currentTimeMillis() - e.monitor.startMs()) / 60000;
+            set(head, run ? tr(R.string.m_running, min < 60 ? min + " min" : min / 60 + " h " + min % 60 + " min") : tr(R.string.m_idle));
+            set(sub, run ? tr(R.string.monitor_active, e.monitor.rows(), e.monitor.intervalSec) : tr(R.string.monitor_idle));
+            set(go, tr(run ? R.string.btn_stop_monitoring : R.string.btn_start_monitoring));
+            // samples arrive every intervalSec, not at the refresh rate of the readings
+            long key = e.monitor.rows() * 64L + th.regionStats.length * 4 + (th.fahrenheit ? 2 : 0) + (run ? 1 : 0) + (th.alarmOn ? Float.floatToIntBits(th.alarmC) * 1024L : 0);
+            if (key != shown[0]) { shown[0] = key; trend.invalidate(); }
+        };
+    }
+
+    /** Types a value exactly: the ring and the ruler are quick, a number is precise. */
+    private void askValue(String label, String key, float now, boolean temp) {
+        LinearLayout box = column();
+        box.setPadding(dp(22), dp(18), dp(22), dp(4));
+        boolean f = th.fahrenheit;
+        EditText in = field(box, label + (temp ? unit() : " %"), String.format(Locale.US, temp ? "%.1f" : "%.0f", temp && f ? now * 9 / 5 + 32 : now),
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | (temp ? InputType.TYPE_NUMBER_FLAG_SIGNED : 0));
+        android.app.AlertDialog d = new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setView(box).setPositiveButton(android.R.string.ok, null).setNegativeButton(android.R.string.cancel, null).show();
+        valueDialog = d;
+        d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        in.requestFocus();
+        in.selectAll();
+        d.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {   // stays open on a bad value
+            try {
+                float x = Float.parseFloat(in.getText().toString().replace(',', '.'));
+                e.applySetting(key, String.format(Locale.US, "%.2f", temp && f ? (x - 32) * 5 / 9 : x), true);
+                d.dismiss();
+            } catch (RuntimeException ex) {
+                in.setError(ex instanceof NumberFormatException ? getString(R.string.a_number) : ex.getMessage());
+            }
+        });
+    }
+
+    EditText field(LinearLayout parent, String label, String value, int type) {
+        TextView l = text(14, Look.MUTED);
+        l.setText(label);
+        parent.addView(l);
+        EditText t = new EditText(this);
+        t.setText(value);
+        t.setInputType(type);
+        t.setTextColor(Look.INK);
+        t.setTypeface(Look.strong);
+        t.setMinHeight(dp(48));
+        t.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Look.MUTED));
+        t.setContentDescription(label);
+        parent.addView(t);
+        return t;
+    }
+
+    void trySet(String key, String value) {
+        try { e.applySetting(key, value, true); } catch (RuntimeException ex) { e.setStatus(ex.getMessage()); }
+    }
+
+    // --- commands ----------------------------------------------------------------------
 
     private void onButton(String id) {
         switch (id) {
@@ -763,7 +1035,7 @@ public class MainActivity extends Activity {
         shutter.play(which);
     }
 
-    private void toast(String text) {
+    void toast(String text) {
         // called from worker threads that can outlive the activity: no activity reference in the toast
         android.content.Context app = getApplicationContext();
         ui.post(() -> android.widget.Toast.makeText(app, text, android.widget.Toast.LENGTH_SHORT).show());
@@ -794,21 +1066,21 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private void openAppSettings() {
+    void openAppSettings() {
         try {
             startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     android.net.Uri.parse("package:" + getPackageName())));
         } catch (RuntimeException ex) { e.setStatus("cannot open the app settings: " + ex.getMessage()); }
     }
 
-    private void askNotifications() {
+    void askNotifications() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
     }
 
     /** Taps and drags on the displayed image, in displayed-image pixels. */
     private void onImageTap(int x0, int y0, int x1, int y1, boolean drag) {
-        if (!areaMode) safeRun("spot", x1 + "," + y1);
+        if (!areaMode) { safeRun("spot", x1 + "," + y1); picked = true; }
         else if (!drag) safeRun("region", x1 + "," + y1 + ",1,1");
         else safeRun("region", Math.min(x0, x1) + "," + Math.min(y0, y1) + "," + (Math.abs(x0 - x1) + 1) + "," + (Math.abs(y0 - y1) + 1));
     }
@@ -830,497 +1102,243 @@ public class MainActivity extends Activity {
 
     private static int clamp(float v, int n) { return Math.max(0, Math.min(n - 1, (int) v)); }
 
-    private TextView cell(LinearLayout parent, String label, int color) {
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.HORIZONTAL);
-        c.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        TextView l = new TextView(this);
-        l.setText(label + " ");
-        l.setTextColor(MUTED);
-        l.setTextSize(11);
-        l.setTypeface(Typeface.DEFAULT_BOLD);
-        TextView v = new TextView(this);
-        v.setText("--");
-        v.setTextColor(color);
-        v.setTypeface(figures);
-        v.setSingleLine(true);
-        v.setTextSize(14);
-        c.addView(l);
-        c.addView(v);
-        parent.addView(c, new LinearLayout.LayoutParams(0, -2, 1));
-        return v;
-    }
-
-    /** Press surface: square, 2dp ink border, hard acid offset shadow; pressed slams onto the shadow. */
-    private Drawable press(boolean filled) {
-        StateListDrawable s = new StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_pressed}, pressLayers(filled, dp(3)));
-        s.addState(new int[]{}, pressLayers(filled, 0));
-        return s;
-    }
-
-    private Drawable pressLayers(boolean filled, int shift) {
-        int off = dp(4);
-        GradientDrawable shadow = new GradientDrawable();
-        shadow.setColor(ACID);
-        shadow.setCornerRadius(dp(4));
-        GradientDrawable face = new GradientDrawable();
-        face.setColor(filled ? EMBER : PAPER_2);
-        face.setStroke(dp(2), INK);
-        face.setCornerRadius(dp(4));
-        LayerDrawable l = new LayerDrawable(new Drawable[]{shadow, face});
-        l.setLayerInset(0, off, off, 0, 0);
-        l.setLayerInset(1, shift, shift, off - shift, off - shift);
-        return l;
-    }
-
-    private TextView text(int sp, int color) {
-        TextView t = new TextView(this);
-        t.setTextColor(color);
-        t.setTextSize(sp);
-        t.setPadding(dp(4), dp(4), 0, dp(4));
-        return t;
-    }
-
     // --- refresh -------------------------------------------------------------------------
 
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
-            if (image != null) {   // fallback path renders the composite on the CPU
-                if (visible) th.want();
-                image.setImageBitmap(th.notice() == 0 ? th.bitmap : null);   // never a stale picture
-            }
-            if (!landscape && viewerView != null && th.outW() * 1000 + th.outH() != viewerAspect) {
-                viewerView.getLayoutParams().height = viewerHeight();
-                viewerView.requestLayout();
-            }
-            if (live != null) { live.showClearAreas(!th.regions.isEmpty()); live.areaMode = areaMode; }
-            boolean on = th.frames > 0 && !th.warming;
-            stats.setText(!on ? (e.cam != null || e.replaying ? tr(R.string.warming_up) : e.status)
-                    : th.over ? tr(R.string.alarm_above, th.fmt(th.alarmC))
-                    : th.alarm ? tr(R.string.alarm_rising, th.delta(th.rate))
-                    : th.frozen ? tr(R.string.frozen_hint)
-                    : areaMode ? tr(R.string.areas_hint) : "");
-            stats.setVisibility(stats.getText().length() == 0 ? View.GONE : View.VISIBLE);
-            maxView.setText(on ? th.num(th.max) : "--");
-            minView.setText(on ? th.num(th.min) : "--");
-            spotView.setText(on ? th.num(th.spot) : "--");
-            centerView.setText(on ? th.num(th.center) : "--");
-            boolean rec = e.recorder.running();
-            String recDesc = rec ? tr(R.string.stop_recording) : tr(R.string.record_video);
-            if (!recDesc.contentEquals(String.valueOf(recBtn.getContentDescription()))) recBtn.setContentDescription(recDesc);
-            recBtn.setText(rec ? String.format(Locale.US, (System.currentTimeMillis() / 500) % 2 == 0 ? "● %d:%02d" : "○ %d:%02d", (System.currentTimeMillis() - e.recorder.startMs) / 60000,
-                    (System.currentTimeMillis() - e.recorder.startMs) / 1000 % 60) : tr(R.string.btn_rec));
-            if (paletteBtn != null) paletteBtn.setText(Thermal.PALETTES[th.palette]);
-            if (contrastBtn != null) contrastBtn.setText(th.equalize ? tr(R.string.contrast_detail) : tr(R.string.contrast_linear));
-            selected(highBtn, e.gain == 1);
-            selected(lowBtn, e.gain == 0);
-            selected(areasBtn, areaMode);
-            selected(freezeBtn, th.frozen);
-            selected(buildingBtn, th.buildingOn);
-            selected(elecBtn, th.elecOn);
-            if (airS != null) {
-                airS.update(th.buildingOn || th.elecOn && th.elecVsAmbient);
-                rhS.update(th.buildingOn);
-                outS.update(th.buildingOn);
-                loadS.update(th.elecOn);
-                refBtn.setVisibility(th.elecOn ? View.VISIBLE : View.GONE);
-                String ref = tr(th.elecVsAmbient ? R.string.set_ref_ambient : R.string.set_ref_area1);
-                if (!ref.contentEquals(refBtn.getText())) refBtn.setText(ref);
-            }
-            if (monitorBtn != null) monitorBtn.setText(e.monitor.active() ? tr(R.string.btn_stop_monitoring) : tr(R.string.btn_start_monitoring));
-            if (panelText != null) panelText.setText(panelInfo(on));
-            if (trend != null) {   // samples arrive every intervalSec, not at the 10 Hz refresh
-                long tk = e.monitor.rows() * 64L + th.regionStats.length * 4 + (th.fahrenheit ? 2 : 0) + (e.monitor.active() ? 1 : 0);
-                if (tk != trendKey) { trendKey = tk; trend.invalidate(); }
-            }
+            ui.removeCallbacks(this);
+            update();
             ui.postDelayed(this, 100);
         }
     };
 
-    private String panelInfo(boolean on) {
-        StringBuilder s = new StringBuilder();
-        float[][] rs = th.regionStats;
-        if (tab == 0 || tab == 1) {
-            for (int i = 0; i < rs.length; i++) {
-                s.append(tr(R.string.region_line, i + 1, th.num(rs[i][0]), th.num(rs[i][1]), th.num(rs[i][2])));
-                if (!Float.isNaN(rs[i][6])) s.append(tr(R.string.region_rh, rs[i][6]));
-                if (th.buildingOn && !Float.isNaN(rs[i][3])) s.append(String.format(Locale.US, "  fRsi %.2f%s", rs[i][3], rs[i][3] < th.fRsiReq ? tr(R.string.risk) : ""));
-                if (th.elecOn && rs[i][5] >= 0) {
-                    s.append("  ΔT ").append(th.delta(rs[i][4]));
-                    if (th.loadPct < 100 && !Float.isNaN(rs[i][7])) s.append(tr(R.string.at_full_load, th.delta(rs[i][7])));
-                    s.append(": ").append(getResources().getStringArray(R.array.severity)[(int) rs[i][5]]);
-                }
-                if (th.elecOn && !th.elecVsAmbient && i == 0) s.append(tr(R.string.reference));
-                s.append('\n');
-            }
+    private void update() {
+        if (image != null) {   // fallback path renders the composite on the CPU
+            if (visible) th.want();
+            image.setImageBitmap(th.notice() == 0 ? th.bitmap : null);   // never a stale picture
         }
-        if (tab == 1) {
-            if (th.buildingOn) {
-                s.append(tr(R.string.dew_point, th.fmt(th.dewC), th.fmt(th.moldC), th.fmt(th.watchC)));
-                if (on) {
-                    s.append(tr(th.dewMargin < 0 ? R.string.cold_below : R.string.cold_above, th.fmt(th.min), th.coldRh, th.delta(Math.abs(th.dewMargin))));
-                    if (!Float.isNaN(th.spotRh)) s.append(tr(R.string.spot_rh, th.fmt(th.spot), th.spotRh));
-                    s.append(th.dewShare > 0 ? tr(R.string.verdict_dew, th.dewShare * 100)
-                            : th.moldShare > 0 ? tr(R.string.verdict_mold, th.moldShare * 100)
-                            : th.watchShare > 0 ? tr(R.string.verdict_watch, th.watchShare * 100)
-                            : tr(R.string.verdict_ok));
-                    boolean known = !Float.isNaN(th.fRsiMin) && !Float.isNaN(th.fRsiReq);
-                    s.append(tr(R.string.frsi_coldest, dashed(th.fRsiMin), dashed(th.fRsiReq),
-                            !known ? "--" : th.fRsiMin < th.fRsiReq ? tr(R.string.mold_risk_caps) : tr(R.string.fine)));
-                }
-                if (!th.envelopeValid) s.append(tr(R.string.envelope_invalid));
-            }
-            if (th.elecOn && rs.length == 0) s.append(tr(R.string.elec_no_areas));
-            else if (th.elecOn && rs.length == 1 && !th.elecVsAmbient) s.append(tr(R.string.elec_need_second));
-            if (!th.buildingOn && !th.elecOn) s.append(tr(R.string.pro_off));
-            if (on && th.rateAlarm > 0)
-                s.append(tr(R.string.max_rising, th.fahrenheit ? th.rate * 9 / 5 : th.rate, th.fahrenheit ? "F" : "C"));
+        int m = mode();
+        if (m != shownMode || relief != shownRelief) {
+            shownMode = m;
+            shownRelief = relief;
+            buildPanel(m);
+            for (int i = 0; i < 4; i++) chosen(modes[i], i == m, 0, dp(22));
         }
-        if (tab == 2) {
-            s.append(e.monitor.active() ? tr(R.string.monitor_active, e.monitor.rows(), e.monitor.intervalSec)
-                    : tr(R.string.monitor_idle));
+        show.run();
+
+        // a running session keeps its panel in reach while the camera comes back: the notice is on the image then
+        int wait = th.notice();
+        boolean past = e.monitor.rows() > 0, cover = wait != 0 && !e.monitor.active() && !e.recorder.running() && !(monitorTab && past);
+        if (cover != (connect.getVisibility() == View.VISIBLE)) {   // nothing underneath takes the focus or is read aloud
+            show(connect, cover);
+            ((android.view.ViewGroup) content).setDescendantFocusability(cover ? android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS : android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+            content.setImportantForAccessibility(cover ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         }
-        if (tab == 3) {
-            s.append(e.status).append("\nhttp://").append(Engine.ip()).append(':').append(e.port);
-            if (!e.serial.isEmpty()) s.append("\nSN ").append(e.serial).append(", ").append(e.firmware);
-            s.append(tr(R.string.info_camera, th.camFps, th.fps,
-                    live != null ? "GPU" : "CPU " + Thermal.SCALE + "x"));
-            if (e.vtemp >= 0) s.append(tr(R.string.sensor_counter, e.vtemp));
+        if (clearAreas != null) show(clearAreas, wait == 0 && !th.regions.isEmpty());
+        if (wait != 0) {
+            boolean warm = wait == R.string.warming_up, none = "disconnected".equals(th.phase);
+            set(connectTitle, tr(warm ? R.string.warm_title : none ? R.string.connect_title : R.string.notice_connecting));
+            // anything but the plain "no camera" is worth reading: a refused permission, a camera that does not open
+            String why = e.status;
+            boolean plain = why.equals(getString(R.string.st_plug_in)) || why.equals(getString(R.string.st_unplugged)) || why.equals(getString(R.string.st_usb_wait)) || why.isEmpty();
+            set(connectText, warm ? tr(R.string.warm_text) : !plain && none ? why.substring(0, 1).toUpperCase(Locale.getDefault()) + why.substring(1)
+                    : tr(none ? R.string.connect_text : R.string.connecting_text));
+            show(history, past);
+            float glow = warm ? 0.82f + 0.18f * (float) Math.sin(System.currentTimeMillis() / 600.0) : 0;
+            hotLens.setAlpha(hotLens.getAlpha() + (glow - hotLens.getAlpha()) * 0.2f);
         }
-        return s.toString().trim();
+
+        if (live != null) {
+            live.showClearAreas(!th.regions.isEmpty() && !relief);
+            live.areaMode = areaMode;
+            if (relief && !live.isRelief() && !live.canRelief()) relief = false;   // this GPU refused it
+            float glass = Float.NaN;
+            if (m == BUILDING) glass = th.moldC;
+            else if (m == ELECTRICAL) glass = th.elecVsAmbient ? th.airC : th.regionStats.length > 0 ? th.regionStats[0][1] : Float.NaN;
+            else if (m == MEASURE || th.alarmOn) glass = th.alarmC;
+            // far outside the picture a sheet would only float in the void
+            float span = Math.max(th.viewHi - th.viewLo, 0.5f), h = (glass - th.viewLo) / span;
+            live.glass(h > 1.25f || h < -0.15f ? Float.NaN : glass, m == ELECTRICAL);
+            chosen(flatBtn, !relief, 0, dp(22));
+            chosen(reliefBtn, relief, 0, dp(22));
+        }
+        show(ruler, on());
+        if (on()) {
+            float[][] rs = th.regionStats;
+            float[] marks;
+            if (m == ELECTRICAL) { marks = new float[rs.length]; for (int i = 0; i < rs.length; i++) marks[i] = rs[i][1]; }
+            else marks = new float[]{m == BUILDING ? th.min : m == MONITOR ? th.max : th.spot};
+            ruler.update(marks, relief && m == MEASURE ? th.alarmC : Float.NaN);
+        }
+
+        set(notice, !on() ? "" : th.over ? tr(R.string.alarm_above, th.fmt(th.alarmC))
+                : th.alarm ? tr(R.string.alarm_rising, th.delta(th.rate))
+                : th.frozen ? tr(R.string.frozen_hint)
+                : areaMode ? tr(R.string.areas_hint) : "");
+        show(notice, notice.getText().length() > 0);
+
+        chosen(areasBtn, areaMode, 0, dp(16));
+        chosen(holdBtn, th.frozen, 0, dp(16));
+        boolean rec = e.recorder.running();
+        long secs = (System.currentTimeMillis() - e.recorder.startMs) / 1000;
+        set(recBtn, rec ? String.format(Locale.US, "%d:%02d", secs / 60, secs % 60) : tr(R.string.btn_video));
+        recBtn.setTextColor(rec ? Look.REC : Look.INK);
+        String recDesc = tr(rec ? R.string.stop_recording : R.string.record_video);
+        if (!recDesc.contentEquals(String.valueOf(recBtn.getContentDescription()))) recBtn.setContentDescription(recDesc);
     }
 
-    private static String dashed(float v) { return Float.isNaN(v) ? "--" : String.format(Locale.US, "%.2f", v); }
+    // --- image sheet and settings ----------------------------------------------------------
 
-    // --- settings dialog -----------------------------------------------------------------
+    /** Palettes shown on the image being framed, range, contrast, noise and orientation. */
+    private void showImageSheet() {
+        if (imageSheet != null) imageSheet.dismiss();
+        android.app.Dialog d = new android.app.Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        LinearLayout box = column();
+        box.setPadding(dp(18), dp(10), dp(18), dp(16));
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = text(22, Look.INK);
+        t.setTypeface(Look.strong);
+        t.setText(R.string.btn_image);
+        head.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView done = button(tr(R.string.set_done), v -> d.dismiss());
+        done.setPadding(dp(18), 0, dp(18), 0);
+        chosen(done, true, 0, dp(22));
+        head.addView(done, new LinearLayout.LayoutParams(-2, dp(44)));
+        box.addView(head);
 
-    private void showSettings() {
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(dp(20), dp(8), dp(20), dp(8));
-        list.setBackgroundColor(PAPER_2);
-
-        section(list, tr(R.string.set_units));
-        RadioGroup units = new RadioGroup(this);
-        units.setOrientation(LinearLayout.HORIZONTAL);
-        RadioButton c = radio(tr(R.string.set_celsius)), f = radio(tr(R.string.set_fahrenheit));
-        units.addView(c);
-        units.addView(f);
-        (th.fahrenheit ? f : c).setChecked(true);
-        list.addView(units);
-
-        section(list, tr(R.string.set_on_image));
-        toggle(list, tr(R.string.set_mark_max), "markMax", th.markMax);
-        toggle(list, tr(R.string.set_mark_min), "markMin", th.markMin);
-        toggle(list, tr(R.string.set_mark_center), "markCenter", th.markCenter);
-        toggle(list, tr(R.string.set_mark_spot), "markSpot", th.markSpot);
-        toggle(list, tr(R.string.set_scale_bar), "scaleBar", th.scaleBar);
-        toggle(list, tr(R.string.set_equalize), "equalize", th.equalize);
-        toggle(list, tr(R.string.set_mirror), "mirror", th.mirror);
-        Button clear = new Button(this);
-        clear.setText(tr(R.string.set_clear_areas));
-        clear.setAllCaps(false);
-        clear.setOnClickListener(v -> safeRun("region", "clear"));
-        list.addView(clear);
-
-        section(list, tr(R.string.set_alarm));
-        toggle(list, tr(R.string.set_alarm_on), "alarmOn", th.alarmOn);
-        EditText alarmC = temperature(list, tr(R.string.set_threshold), "alarmC", th.alarmC);
-
-        section(list, tr(R.string.set_color_scale));
-        toggle(list, tr(R.string.set_range_lock), "rangeLock", th.rangeLock);
-        EditText lo = temperature(list, tr(R.string.set_scale_from), "rangeLo", th.rangeLo);
-        EditText hi = temperature(list, tr(R.string.set_scale_to), "rangeHi", th.rangeHi);
-
-        section(list, tr(R.string.set_corrections));
-        EditText ems = plain(list, tr(R.string.set_emissivity), "emissivity", e.corrEmissivity);
-        EditText refl = temperature(list, tr(R.string.set_reflected), "reflectedC", e.corrReflectedC);
-        plain(list, tr(R.string.set_distance), "distanceM", e.corrDistanceM);
-        TextView ml = text(14, MUTED);
-        ml.setText(tr(R.string.set_material));
-        list.addView(ml);
-        android.widget.Spinner materials = new android.widget.Spinner(this);
-        String[] mats = new String[Pro.MATERIALS.length + 1];
-        mats[0] = tr(R.string.set_choose_material);
-        System.arraycopy(getResources().getStringArray(R.array.materials), 0, mats, 1, Pro.MATERIALS.length);   // same order
-        android.widget.ArrayAdapter<String> ad = new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_item, mats);
-        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        materials.setAdapter(ad);
-        materials.setMinimumHeight(dp(48));
-        list.addView(materials);
-
-        section(list, tr(R.string.set_building));
-        toggle(list, tr(R.string.set_building_on), "buildingOn", th.buildingOn);
-        EditText air = temperature(list, tr(R.string.set_indoor_air), "airC", th.airC);
-        plain(list, tr(R.string.set_humidity), "rh", th.rh);
-        EditText out = temperature(list, tr(R.string.set_outdoor_air), "outC", th.outC);
-        TextView bh = text(13, MUTED);
-        bh.setText(tr(R.string.set_building_help));
-        list.addView(bh);
-
-        section(list, tr(R.string.set_electrical));
-        toggle(list, tr(R.string.set_elec_on), "elecOn", th.elecOn);
-        RadioGroup ref = new RadioGroup(this);
-        RadioButton r1 = radio(tr(R.string.set_ref_area1)), r2 = radio(tr(R.string.set_ref_ambient));
-        ref.addView(r1);
-        ref.addView(r2);
-        (th.elecVsAmbient ? r2 : r1).setChecked(true);
-        ref.setOnCheckedChangeListener((g, id) -> trySet("elecRef", r2.isChecked() ? "ambient" : "area1"));
-        list.addView(ref);
-        plain(list, tr(R.string.set_load), "load", th.loadPct);
-        plain(list, tr(R.string.set_rate_alarm), "rateAlarm", th.rateAlarm);
-        TextView eh = text(13, MUTED);
-        eh.setText(tr(R.string.set_elec_help));
-        list.addView(eh);
-
-        section(list, tr(R.string.set_monitoring));
-        plain(list, tr(R.string.set_log_every), "logInterval", e.monitor.intervalSec);
-        plain(list, tr(R.string.set_timelapse), "snapshotMin", e.monitor.snapshotMin);
-        TextView where = text(13, MUTED);
-        where.setText(tr(R.string.set_monitor_where));
-        list.addView(where);
-
-        section(list, tr(R.string.set_web));
-        toggle(list, tr(R.string.set_remote), "remoteControl", e.remoteControl);
-        EditText pin = field(list, tr(R.string.set_pin), e.webPin, InputType.TYPE_CLASS_NUMBER);
-
-        section(list, tr(R.string.set_phone));
-        toggle(list, tr(R.string.set_keep_screen), "keepScreenOn", e.keepScreenOn);
-        toggle(list, tr(R.string.set_background), "backgroundStream", e.backgroundStream);
-        toggle(list, tr(R.string.set_record_raw), "recordRaw", e.recordRaw);
-        Button battery = new Button(this);
-        battery.setText(tr(R.string.set_battery));
-        battery.setAllCaps(false);
-        battery.setOnClickListener(v -> askBattery(true));
-        list.addView(battery);
-
-        if (Updater.available(this)) {
-            section(list, tr(R.string.set_updates));
-            toggle(list, tr(R.string.set_upd_check), Updater.enabled(this), on -> { Updater.setEnabled(this, on); Updater.check(this); });
-            toggle(list, tr(R.string.set_upd_beta), Updater.beta(this), on -> { Updater.setBeta(this, on); Updater.check(this); });
+        String[] names = getResources().getStringArray(R.array.palettes);
+        ImageView[] thumbs = new ImageView[names.length];
+        for (int r = 0; r < 2; r++) {
+            LinearLayout row = new LinearLayout(this);
+            for (int c = 0; c < 4; c++) {
+                int n = r * 4 + c;
+                LinearLayout cell = column();
+                cell.setFocusable(true);
+                cell.setContentDescription(names[n]);
+                cell.setOnClickListener(v -> safeRun("palette", Thermal.PALETTES[n]));
+                thumbs[n] = new ImageView(this);
+                thumbs[n].setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumbs[n].setBackground(Look.shape(Look.RAISED, dp(12)));
+                thumbs[n].setClipToOutline(true);
+                cell.setPadding(dp(4), 0, dp(4), 0);
+                cell.addView(thumbs[n], new LinearLayout.LayoutParams(-1, dp(66)));
+                TextView l = text(13, Look.INK);
+                l.setText(names[n]);
+                oneLine(l, 13);
+                l.setGravity(Gravity.CENTER);
+                cell.addView(l, new LinearLayout.LayoutParams(-1, dp(24)));
+                row.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = dp(8);
+            box.addView(row, lp);
         }
+        TextView grey = text(13, Look.MUTED);
+        grey.setText(R.string.img_grey);
+        box.addView(grey);
 
-        materials.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            public void onItemSelected(android.widget.AdapterView<?> a, View v, int pos, long id) {
-                if (pos > 0) ems.setText(String.valueOf(Pro.materialEmissivity(Pro.MATERIALS[pos - 1])));
-            }
-            public void onNothingSelected(android.widget.AdapterView<?> a) { }
-        });
-
-        // switching the unit converts the temperature fields in place
-        EditText[] temps = {alarmC, lo, hi, refl, air, out};
-        units.setOnCheckedChangeListener((g, id) -> {
-            boolean toF = f.isChecked();
-            if (toF == th.fahrenheit) return;
-            trySet("fahrenheit", toF ? "1" : "0");
-            for (EditText t : temps) {
-                try {
-                    float v = Float.parseFloat(t.getText().toString());
-                    t.setTag(Boolean.TRUE);   // skip the watcher: the stored Celsius value does not change
-                    t.setText(String.format(Locale.US, "%.1f", toF ? v * 9 / 5 + 32 : (v - 32) * 5 / 9));
-                    t.setTag(null);
-                } catch (NumberFormatException ignored) { }
-            }
-        });
+        TextView[] gain = choice(box, R.string.img_range, new String[]{tr(R.string.img_up_to, th.fahrenheit ? "302 °F" : "150 °C"), th.fahrenheit ? "1022 °F" : "550 °C"}, i -> command("gain", i == 0 ? "1" : "0"));
+        TextView[] eq = choice(box, R.string.btn_contrast, new String[]{tr(R.string.contrast_detail), tr(R.string.contrast_linear)}, i -> trySet("equalize", i == 0 ? "1" : "0"));
+        TextView[] noise = choice(box, R.string.img_noise, new String[]{"0", "1", "2", "3"}, i -> safeRun("denoise", String.valueOf(i)));
+        LinearLayout acts = new LinearLayout(this);
+        TextView[] three = {tool(R.string.btn_rotate90, R.drawable.ic_rotate, v -> safeRun("rotate", null)), tool(R.string.btn_mirror, R.drawable.ic_mirror, v -> safeRun("mirror", null)),
+                tool(R.string.img_calibrate, R.drawable.ic_calibrate, v -> safeRun("ffc", null))};
+        for (int i = 0; i < 3; i++) {
+            three[i].setBackground(Look.touch(Look.RAISED, dp(14)));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(64), 1);
+            if (i > 0) lp.leftMargin = dp(8);
+            acts.addView(three[i], lp);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(10);
+        box.addView(acts, lp);
 
         ScrollView sv = new ScrollView(this);
-        sv.addView(list);
-        if (settingsDialog != null) settingsDialog.dismiss();   // one at a time
-        settingsDialog = new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
-                .setView(sv)
-                .setPositiveButton(tr(R.string.set_done), null)
-                .setOnDismissListener(d -> {   // everything applies even when closed with Back
-                    applyWindowFlags();
-                    if (th.alarmOn || th.rateAlarm > 0) askNotifications();   // the background alarm is a notification
-                    try { if (!pin.getText().toString().equals(e.webPin)) e.applySetting("webPin", pin.getText().toString(), true); }
-                    catch (RuntimeException ex) { toast(tr(R.string.pin_kept)); }
-                })
-                .show();
+        sv.addView(box);
+        android.graphics.drawable.GradientDrawable bg = Look.shape(Look.PANEL, 0);
+        float r = dp(24);
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        sv.setBackground(bg);
+        d.setContentView(sv);
+        android.view.Window w = d.getWindow();
+        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+        w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);   // the image above it shows the effect
+        w.setGravity(Gravity.BOTTOM | Gravity.END);
+        w.setLayout(landscape ? dp(400) : -1, -2);
+        Runnable live = new Runnable() {
+            long drawn;
+            int marked = -1;
+            @Override public void run() {
+                if (!d.isShowing()) return;
+                if (marked != th.palette) for (int i = 0; i < thumbs.length; i++) thumbs[i].setForeground(ring(i == (marked = th.palette)));
+                show(grey, th.buildingOn);
+                pick(gain, e.gain == 1 ? 0 : e.gain == 0 ? 1 : -1); pick(eq, th.equalize ? 0 : 1); pick(noise, th.denoise);
+                if (th.published != drawn && System.currentTimeMillis() % 1000 < 210 || drawn == 0) { drawn = th.published; thumbnails(thumbs); }
+                ui.postDelayed(this, 200);
+            }
+        };
+        imageSheet = d;
+        d.show();
+        live.run();
     }
 
-    private RadioButton radio(String label) {
-        RadioButton r = new RadioButton(this);
-        r.setText(label);
-        r.setTextColor(INK);
-        r.setMinHeight(dp(48));
-        r.setButtonTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{EMBER, MUTED}));
-        r.setPadding(0, 0, dp(16), 0);
-        return r;
+    private Drawable ring(boolean on) {
+        android.graphics.drawable.GradientDrawable g = Look.shape(0, dp(12));
+        if (on) g.setStroke(dp(3), Look.INK);
+        return g;
     }
 
-    private void section(LinearLayout parent, String title) {
-        TextView t = text(16, ACID);
-        t.setText(title);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(0, dp(16), 0, dp(4));
-        parent.addView(t);
+    /** The current image in every palette, small. */
+    private void thumbnails(ImageView[] to) {
+        int w = th.outW() / 3, h = th.outH() / 3;
+        int[] index = new int[w * h], px = new int[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                int[] s = th.toSensor(x * 3 + 1.5f, y * 3 + 1.5f);
+                index[y * w + x] = Math.max(0, Math.min(255, (int) th.index(th.view[s[1] * Thermal.W + s[0]])));
+            }
+        for (int i = 0; i < to.length; i++) {
+            int[] lut = Thermal.lut(i);
+            for (int k = 0; k < px.length; k++) px[k] = lut[index[k]];
+            to[i].setImageBitmap(android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888));
+        }
     }
 
-    private void toggle(LinearLayout parent, String label, String key, boolean value) {
-        toggle(parent, label, value, c -> {
-            trySet(key, c ? "1" : "0");
-            if (c && key.equals("backgroundStream")) { askNotifications(); askBattery(true); }   // runs a foreground service
-        });
-    }
+    private void pick(TextView[] of, int n) { for (int i = 0; i < of.length; i++) chosen(of[i], i == n, 0, dp(22)); }
 
-    private void toggle(LinearLayout parent, String label, boolean value, java.util.function.Consumer<Boolean> onChange) {
-        android.widget.Switch sw = new android.widget.Switch(this);
-        sw.setText(label);
-        sw.setTextColor(INK);
-        sw.setTextSize(15);
-        sw.setChecked(value);
-        int[][] st = {{android.R.attr.state_checked}, {}};
-        sw.setThumbTintList(new android.content.res.ColorStateList(st, new int[]{EMBER, MUTED}));
-        sw.setTrackTintList(new android.content.res.ColorStateList(st, new int[]{0x99f85200, RULE}));
-        sw.setMinHeight(dp(48));
-        sw.setOnCheckedChangeListener((b, c) -> onChange.accept(c));
-        parent.addView(sw);
-    }
-
-    /** A temperature field shown in the current unit; the engine always stores Celsius. */
-    private EditText temperature(LinearLayout parent, String label, String key, float celsius) {
-        boolean fUnit = th.fahrenheit;
-        EditText t = field(parent, label + (fUnit ? " (°F)" : " (°C)"),
-                String.format(Locale.US, "%.1f", fUnit ? celsius * 9 / 5 + 32 : celsius),
-                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED);
-        t.addTextChangedListener(new Watcher(t, s -> {
-            float v = Float.parseFloat(s);
-            float cel = th.fahrenheit ? (v - 32) * 5 / 9 : v;
-            e.applySetting(key, String.format(Locale.US, "%.2f", cel), true);
-        }));
-        return t;
-    }
-
-    private EditText plain(LinearLayout parent, String label, String key, float value) {
-        EditText t = field(parent, label, value == Math.rint(value) ? String.valueOf((int) value) : String.valueOf(value),
-                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        t.addTextChangedListener(new Watcher(t, s -> e.applySetting(key, s, true)));
-        return t;
-    }
-
-    private EditText field(LinearLayout parent, String label, String value, int type) {
-        TextView l = text(14, MUTED);
+    /** A label with a few alternatives beside it. */
+    TextView[] choice(LinearLayout to, int label, String[] names, java.util.function.IntConsumer pick) {
+        LinearLayout row = new LinearLayout(this), set = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView l = text(15, Look.INK);
         l.setText(label);
-        parent.addView(l);
-        EditText t = new EditText(this);
-        t.setText(value);
-        t.setInputType(type);
-        t.setTextColor(INK);
-        t.setMinHeight(dp(48));
-        parent.addView(t);
-        return t;
+        row.addView(l, new LinearLayout.LayoutParams(0, -2, 1));
+        set.setBackground(Look.shape(Look.RAISED, dp(22)));
+        TextView[] b = new TextView[names.length];
+        for (int i = 0; i < names.length; i++) {
+            int n = i;
+            b[i] = button(names[i], v -> pick.accept(n));
+            b[i].setContentDescription(tr(label) + ", " + names[i]);
+            b[i].setMinWidth(dp(44));
+            b[i].setPadding(dp(13), 0, dp(13), 0);
+            set.addView(b[i], new LinearLayout.LayoutParams(-2, dp(44)));
+        }
+        row.addView(set);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(8);
+        to.addView(row, lp);
+        return b;
     }
 
-    interface Apply { void apply(String s); }
-
-    /** Applies a field as the user types; shows the engine's range message on bad input. */
-    private static final class Watcher implements android.text.TextWatcher {
-        final EditText t; final Apply a;
-        Watcher(EditText t, Apply a) { this.t = t; this.a = a; }
-        public void beforeTextChanged(CharSequence c, int s, int b, int n) { }
-        public void onTextChanged(CharSequence c, int s, int b, int n) { }
-        public void afterTextChanged(android.text.Editable ed) {
-            if (t.getTag() != null) return;
-            try { a.apply(ed.toString()); t.setError(null); }
-            catch (RuntimeException ex) { t.setError(ex instanceof NumberFormatException ? t.getContext().getString(R.string.a_number) : ex.getMessage()); }
-        }
+    private void showSettings(int page) {
+        if (settings != null) settings.dismiss();   // one at a time
+        settings = new SettingsScreen(this).open(page);
     }
 
-    private void trySet(String key, String value) {
-        try { e.applySetting(key, value, true); } catch (RuntimeException ex) { e.setStatus(ex.getMessage()); }
-    }
-
-    // --- trend ---------------------------------------------------------------------------
-
-    /** Line chart of the monitoring history: scene max and min, then the max of each area. */
-    final class TrendView extends View {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        TrendView(android.content.Context c) {
-            super(c);
-            setContentDescription(tr(R.string.desc_trend));
-        }
-
-        @Override protected void onDraw(Canvas cv) {
-            int w = getWidth(), h = getHeight();
-            float pad = dp(8), left = dp(44), bottom = h - dp(34), top = dp(8);
-            p.setTypeface(Typeface.DEFAULT_BOLD);
-            p.setTextSize(dp(11));
-            float[][] s = e.monitor.snapshot();
-            if (s.length < 2) {
-                p.setColor(MUTED);
-                cv.drawText(e.monitor.active() ? tr(R.string.trend_collecting) : tr(R.string.trend_empty), left, h / 2f, p);
-                return;
-            }
-            int series = 2 + th.regionStats.length;
-            float lo = Float.MAX_VALUE, hi = -Float.MAX_VALUE;
-            for (float[] r : s)
-                for (int k = 1; k <= series; k++) {
-                    int col = k <= 2 ? k : 4 + (k - 2);
-                    if (col >= r.length || Float.isNaN(r[col])) continue;
-                    lo = Math.min(lo, r[col]); hi = Math.max(hi, r[col]);
-                }
-            if (hi - lo < 1) { hi += 0.5f; lo -= 0.5f; }
-            float t0 = s[0][0], t1 = s[s.length - 1][0];
-            // recessive grid: three hairlines with labels in muted ink
-            p.setStrokeWidth(1);
-            for (int i = 0; i <= 2; i++) {
-                float v = lo + (hi - lo) * i / 2f, y = bottom - (v - lo) / (hi - lo) * (bottom - top);
-                p.setColor(RULE);
-                cv.drawLine(left, y, w - pad, y, p);
-                p.setColor(MUTED);
-                cv.drawText(th.num(v), 0, y + dp(4), p);
-            }
-            p.setColor(MUTED);
-            cv.drawText(tr(R.string.trend_shown, duration(t1 - t0)), left, h - dp(20), p);
-            // lines
-            p.setStrokeWidth(dp(2));
-            p.setStyle(Paint.Style.STROKE);
-            for (int k = 1; k <= series; k++) {
-                int col = k <= 2 ? k : 4 + (k - 2);
-                p.setColor(SERIES[k - 1]);
-                android.graphics.Path path = new android.graphics.Path();
-                // up to 20000 samples on ~1000 pixels: one vertical stroke per pixel column, from its lowest to its
-                // highest value, so no peak is lost
-                float kx = (w - pad - left) / Math.max(1e-3f, t1 - t0), ky = (bottom - top) / (hi - lo);
-                boolean pen = false;
-                for (int i = 0; i < s.length; ) {
-                    float v = col < s[i].length ? s[i][col] : Float.NaN;
-                    if (Float.isNaN(v)) { pen = false; i++; continue; }
-                    float x = left + (s[i][0] - t0) * kx, mn = v, mx = v, end = v;
-                    for (i++; i < s.length && (int) (left + (s[i][0] - t0) * kx) == (int) x && !Float.isNaN(s[i][col]); i++) {
-                        end = s[i][col];
-                        mn = Math.min(mn, end);
-                        mx = Math.max(mx, end);
-                    }
-                    if (pen) path.lineTo(x, bottom - (v - lo) * ky); else path.moveTo(x, bottom - (v - lo) * ky);
-                    if (mx > mn) {
-                        path.lineTo(x, bottom - (mn - lo) * ky);
-                        path.lineTo(x, bottom - (mx - lo) * ky);
-                        path.lineTo(x, bottom - (end - lo) * ky);
-                    }
-                    pen = true;
-                }
-                cv.drawPath(path, p);
-            }
-            p.setStyle(Paint.Style.FILL);
-            // legend: identity never by color alone
-            float lx = left;
-            for (int k = 1; k <= series; k++) {
-                String name = k == 1 ? tr(R.string.lbl_max) : k == 2 ? tr(R.string.lbl_min) : tr(R.string.trend_area, k - 2);
-                p.setColor(SERIES[k - 1]);
-                cv.drawRect(lx, h - dp(10), lx + dp(10), h - dp(2), p);
-                p.setColor(INK);
-                cv.drawText(name, lx + dp(13), h - dp(2), p);
-                lx += dp(16) + p.measureText(name) + dp(8);
-            }
-        }
-
-        private String duration(float sec) {
-            if (sec < 120) return String.format(Locale.US, "%.0f s", sec);
-            if (sec < 7200) return String.format(Locale.US, "%.0f min", sec / 60);
-            return String.format(Locale.US, "%.1f h", sec / 3600);
-        }
+    /** From the settings screen when it closes: everything applies even when closed with Back. */
+    void settingsClosed() {
+        applyWindowFlags();
+        if (th.alarmOn || th.rateAlarm > 0) askNotifications();   // the background alarm is a notification
     }
 }

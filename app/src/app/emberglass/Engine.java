@@ -42,6 +42,7 @@ final class Engine implements Web.Commands {
 
     static synchronized Engine get(Context c) {
         if (instance == null) {
+            Look.load(c);
             instance = new Engine(c.getApplicationContext());
             instance.start();
         }

@@ -96,7 +96,7 @@ final class Thermal {
     // building diagnostics: indoor air, its humidity, outdoor air
     volatile boolean buildingOn = false;
     volatile float airC = 20, rh = 50, outC = 0;
-    static final int CONDENSATION_COLOR = 0xff1f8bff, MOLD_COLOR = 0xffff4fd0, WATCH_COLOR = 0xff14d9a5;
+    static final int CONDENSATION_COLOR = 0xff3d8bff, MOLD_COLOR = 0xfff06abb, WATCH_COLOR = 0xff39c7a0;
     volatile float dewC, moldC, watchC, fRsiMin = Float.NaN, fRsiReq = Float.NaN;
     /** Share of the image (0..1) at or below the dew point, the mold limit and the 70% limit. */
     volatile float dewShare, moldShare, watchShare;
@@ -236,8 +236,6 @@ final class Thermal {
     private final float[] ff = new float[W * H];
     private final double[] ffSum = new double[W * H];
     private final int[] px = new int[W * H];
-    private final int[][] luts = {lut(IRON), lut(RAINBOW), lut(new int[]{0x000000, 0xffffff}), lut(new int[]{0xffffff, 0x000000}),
-            lut(LAVA), lut(ARCTIC), lut(MEDICAL), redHot()};
     private float lo = Float.NaN, hi;   // processing thread only; resetStream() asks via streamReset
     private long lastNs;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -408,7 +406,28 @@ final class Thermal {
         for (Runnable r : listeners) r.run();
     }
 
-    int[] lut() { return luts[palette]; }
+    int[] lut() { return buildingOn ? PLASTER : LUTS[palette]; }
+
+    /** The palette the user chose, also while the image is grey. */
+    static int[] lut(int palette) { return LUTS[palette]; }
+
+    /** A risk color over the grey image, by the given amount; the surface stays readable through it. */
+    static int zone(int grey, int color, float amount) {
+        float light = (0.72f + 0.35f * ((grey >> 8) & 255) / 255f) * amount, keep = 1 - amount;
+        int r = (int) (((grey >> 16) & 255) * keep + ((color >> 16) & 255) * light);
+        int g = (int) (((grey >> 8) & 255) * keep + ((color >> 8) & 255) * light);
+        int b = (int) ((grey & 255) * keep + (color & 255) * light);
+        return 0xff000000 | Math.min(255, r) << 16 | Math.min(255, g) << 8 | Math.min(255, b);
+    }
+
+    static final float WATCH_AMOUNT = 0.22f, RISK_AMOUNT = 0.94f;
+
+    /** Share of the image (0..1) at or above a temperature. */
+    float above(float c) {
+        int n = 0;
+        for (float v : view) if (v >= c) n++;   // read without the lock: a torn frame changes a pixel count, nothing else
+        return n / (float) view.length;
+    }
 
     /** Palette index 0..255 for a temperature, through the published contrast curve. */
     float index(float v) {
@@ -541,11 +560,9 @@ final class Thermal {
         for (int i = 0; i < px.length; i++) {
             float v = view[i];
             if (iso && v >= th) { px[i] = ALARM_COLOR; continue; }
-            if (bld && v <= dew) { px[i] = CONDENSATION_COLOR; continue; }
-            if (bld && v <= mold) { px[i] = MOLD_COLOR; continue; }
-            if (bld && v <= watch) { px[i] = WATCH_COLOR; continue; }
-            int k = (int) index(v);
-            px[i] = lut[k < 0 ? 0 : k > 255 ? 255 : k];
+            int k = (int) index(v), c = lut[k < 0 ? 0 : k > 255 ? 255 : k];
+            px[i] = !bld || v > watch ? c : v <= dew ? zone(c, CONDENSATION_COLOR, RISK_AMOUNT)
+                    : v <= mold ? zone(c, MOLD_COLOR, RISK_AMOUNT) : zone(c, WATCH_COLOR, WATCH_AMOUNT);
         }
         small.setPixels(px, 0, W, 0, 0, W, H);
         int sc = SCALE, q = quarter(), ow = q % 2 == 0 ? W : H, oh = q % 2 == 0 ? H : W;
@@ -584,13 +601,16 @@ final class Thermal {
         return a;
     }
 
-    String fmt(float c) { return String.format(Locale.US, fahrenheit ? "%.1f°F" : "%.1f°C", fahrenheit ? c * 9 / 5 + 32 : c); }
+    /** Readings use the decimal comma where the phone does, with plain digits everywhere. */
+    static Locale locale() { return java.text.DecimalFormatSymbols.getInstance().getDecimalSeparator() == ',' ? Locale.ITALY : Locale.US; }
+
+    String fmt(float c) { return String.format(locale(), fahrenheit ? "%.1f°F" : "%.1f°C", fahrenheit ? c * 9 / 5 + 32 : c); }
 
     /** A temperature difference in the current unit (no +32 offset for Fahrenheit). */
-    String delta(float d) { return String.format(Locale.US, fahrenheit ? "%.1f°F" : "%.1f°C", fahrenheit ? d * 9 / 5 : d); }
+    String delta(float d) { return String.format(locale(), fahrenheit ? "%.1f°F" : "%.1f°C", fahrenheit ? d * 9 / 5 : d); }
 
     /** Number in the current unit, without the unit. */
-    String num(float c) { return String.format(Locale.US, "%.1f", fahrenheit ? c * 9 / 5 + 32 : c); }
+    String num(float c) { return String.format(locale(), "%.1f", fahrenheit ? c * 9 / 5 + 32 : c); }
 
     String json() { return json(new StringBuilder(2048)).toString(); }
 
@@ -669,6 +689,10 @@ final class Thermal {
     private static final int[] LAVA = {0x000000, 0x2b0f54, 0x7a1c6b, 0xc8323c, 0xf5751a, 0xfbd23c, 0xffffff};
     private static final int[] ARCTIC = {0x000010, 0x0b2a6f, 0x1f6fbf, 0x5fc8e8, 0xd9f6ff, 0xffd27a, 0xff7a1a};
     private static final int[] MEDICAL = {0x000000, 0x0000aa, 0x00aaaa, 0x00aa00, 0xaaaa00, 0xaa0000, 0xffffff};
+    private static final int[][] LUTS = {lut(IRON), lut(RAINBOW), lut(new int[]{0x000000, 0xffffff}), lut(new int[]{0xffffff, 0x000000}),
+            lut(LAVA), lut(ARCTIC), lut(MEDICAL), redHot()};
+    /** Building diagnostics shows the image in grey: the only colors on it are the risks. */
+    private static final int[] PLASTER = lut(new int[]{0x24282b, 0xdde1e3});
 
     /** Grayscale with the top 15% in red: hot spots stand out on a neutral image. */
     private static int[] redHot() {

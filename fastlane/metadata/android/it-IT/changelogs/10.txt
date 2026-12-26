@@ -1,0 +1,7 @@
+- Nuova interfaccia in grigio: il colore resta alle temperature
+- Vista in rilievo: più caldo è più alto, con una lastra di vetro alla soglia
+- La scala colori è un righello: trascinalo per impostare l'allarme
+- Una ghiera da obiettivo per aria, umidità e carico
+- Edilizia ed Elettrico partono da un verdetto a parole
+- Palette in anteprima sulla tua immagine
+- Impostazioni divise per argomento

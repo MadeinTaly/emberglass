@@ -2,6 +2,28 @@
 
 User-visible changes. Versions match the releases on GitHub.
 
+## 0.9.0-beta.1 (2026-12-26)
+
+A new interface. Beta: tried on an emulator with simulated scenes, not yet with a real camera.
+
+### Added
+- **Relief view.** The image as a relief, the warmer the higher; drag to turn it, pinch to come closer, tap to measure. A sheet of glass marks the threshold: the alarm in Measure, the mold limit in Building, the reference in Electrical, with the rise drawn as a dimension.
+- **The color scale is a ruler** under the image (beside it in landscape), with the readings marked on it. In relief, drag its handle to set the alarm threshold.
+- **A ring to set values**: air, humidity and load turn like a lens ring, with a click at each step. Tap the chosen value again to type it.
+- **Building and Electrical open with a verdict** in words, then the figures behind it.
+- The palettes are shown on the image being framed.
+- The trend shows the alarm threshold and the time of day; touch it to read a moment.
+- A screen for connecting the camera, with help when it is not recognised.
+
+### Changed
+- New look in greys on the phone and the web page: color is left to temperatures and risks. New typeface, Archivo.
+- The Pro tab is now two modes, Building and Electrical; one is on at a time from the phone. The Info tab moved to the settings.
+- In Building the image is grey, also in photos, videos and on the web page, and the risk colors let the surface show through.
+- Settings are pages by topic, each with its present value. Outdoor air, humidity and load are set in their modes.
+- Rotate, Mirror, range, contrast and the shutter calibration are under Image, with noise reduction, before only on the web page.
+- Markers are rings with an arrow up for the hottest point and down for the coldest.
+- Readings use the decimal comma where the phone does.
+
 ## 0.8.0 (2026-12-23)
 
 ### Added

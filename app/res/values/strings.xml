@@ -5,16 +5,10 @@
     <string name="lbl_spot">Spot</string>
     <string name="lbl_center">Center</string>
     <string name="tab_measure">Measure</string>
-    <string name="tab_pro">Pro</string>
     <string name="tab_monitor">Monitor</string>
-    <string name="tab_info">Info</string>
-    <string name="btn_photo">Photo</string>
-    <string name="btn_rec">● Rec</string>
     <string name="btn_rotate90">Rotate 90°</string>
     <string name="btn_settings">Settings</string>
-    <string name="btn_palette">Palette</string>
     <string name="btn_contrast">Contrast</string>
-    <string name="btn_ffc">Shutter FFC</string>
     <string name="btn_areas">Areas</string>
     <string name="btn_clear_areas">Clear areas</string>
     <string name="btn_mirror">Mirror</string>
@@ -22,8 +16,6 @@
     <string name="btn_electrical">Electrical</string>
     <string name="btn_start_monitoring">Start monitoring</string>
     <string name="btn_stop_monitoring">Stop monitoring</string>
-    <string name="note_range">Range: high sensitivity up to 150 °C, or up to 550 °C for hot objects. Switching recalibrates for a few seconds.</string>
-    <string name="note_pro">Set the values for the modes that are on. Settings has the rest.</string>
     <string name="toast_photo_saved">Photo saved: JPEG + radiometric TIFF</string>
     <string name="battery_title">Keep running in the background</string>
     <string name="battery_allow">Allow</string>
@@ -35,10 +27,6 @@
     <string name="record_video">Record video</string>
     <string name="contrast_detail">Detail</string>
     <string name="contrast_linear">Linear</string>
-    <string name="reference">"  (reference)"</string>
-    <string name="mold_risk_caps">MOLD RISK</string>
-    <string name="fine">ok</string>
-    <string name="envelope_invalid">Inside-outside difference under 10 C: fRsi not reliable\n</string>
     <string name="monitor_idle">Logs every area to a CSV, also with the screen off.</string>
     <string name="set_units">Units</string>
     <string name="set_celsius">Celsius °C</string>
@@ -49,31 +37,21 @@
     <string name="set_mark_center">Mark the center</string>
     <string name="set_mark_spot">Mark the tapped spot</string>
     <string name="set_scale_bar">Color scale bar</string>
-    <string name="set_equalize">Detail-enhanced contrast (histogram equalization; off = linear)</string>
     <string name="set_mirror">Mirror the image (camera facing you)</string>
-    <string name="set_clear_areas">Clear measurement areas</string>
     <string name="set_alarm">Temperature alarm</string>
     <string name="set_alarm_on">Highlight everything above the threshold, vibrate on alarm, notify when the app is in the background</string>
     <string name="set_threshold">Threshold</string>
-    <string name="set_color_scale">Color scale</string>
     <string name="set_range_lock">Lock the scale (otherwise automatic)</string>
     <string name="set_scale_from">Scale from</string>
     <string name="set_scale_to">Scale to</string>
-    <string name="set_corrections">Measurement corrections (sent to the camera)</string>
+    <string name="set_corrections">Sent to the camera, which applies them to every reading.</string>
     <string name="set_emissivity">Emissivity, 0.01 to 1</string>
     <string name="set_reflected">Reflected temperature</string>
     <string name="set_distance">Distance to the object, m</string>
     <string name="set_material">Material (sets the emissivity)</string>
     <string name="set_choose_material">Choose a material...</string>
-    <string name="set_building">Building diagnostics</string>
-    <string name="set_building_on">Show condensation and mold risk, compute fRsi</string>
-    <string name="set_indoor_air">Ambient air temperature (indoor)</string>
-    <string name="set_outdoor_air">Outdoor air temperature</string>
-    <string name="set_electrical">Electrical inspection</string>
-    <string name="set_elec_on">Rise of each area and severity</string>
     <string name="set_ref_area1">Compare with area 1 (similar part)</string>
     <string name="set_ref_ambient">Compare with ambient air</string>
-    <string name="set_load">Load of the equipment, % (10 to 100)</string>
     <string name="set_rate_alarm">Rate alarm: max rising faster than, per minute (0 = off)</string>
     <string name="set_monitoring">Monitoring</string>
     <string name="set_log_every">Log every, seconds</string>
@@ -89,7 +67,7 @@
     <string name="set_done">Done</string>
     <string name="desc_trend">Temperature trend of the monitoring session</string>
     <string name="trend_collecting">Collecting the first samples...</string>
-    <string name="trend_empty">Press Monitor to record a trend.</string>
+    <string name="trend_empty">Start monitoring to draw a trend.</string>
     <string name="desc_thermal">Thermal image. Tap to measure a spot.</string>
     <string name="toast_video_saved">Video saved, %1$d:%2$02d, %3$s</string>
     <string name="toast_recording">Recording (%1$s)</string>
@@ -97,21 +75,16 @@
     <string name="toast_photo_failed">Photo failed: %1$s</string>
     <string name="alarm_above">ALARM: above %1$s</string>
     <string name="region_line">%1$d  min %2$s  max %3$s  avg %4$s</string>
-    <string name="region_rh">"  RH %1$.0f%%"</string>
+    <string name="region_rh">"  RH %1$s"</string>
     <string name="risk">" RISK"</string>
-    <string name="dew_point">Dew point %1$s, mold limit %2$s, 70%% watch limit %3$s\n</string>
-    <string name="frsi_coldest">fRsi coldest %1$s, needed %2$s: %3$s\n</string>
-    <string name="max_rising">Max rising %1$.1f %2$s/min\n</string>
     <string name="monitor_active">Recording %1$d samples, every %2$d s</string>
     <string name="info_camera">\nCamera %1$.0f fps, processed %2$.0f fps, render %3$s</string>
     <string name="sensor_counter">\nSensor counter %1$d</string>
-    <string name="trend_shown">%1$s shown</string>
     <string name="trend_area">Area %1$d</string>
     <string name="a_number">a number</string>
     <string name="battery_message">To stream with the screen off and to monitor for hours, the battery saver must leave Emberglass running. Allow it in the next screen. On vivo, Xiaomi, Huawei and similar phones also open the app settings and allow high background power use.</string>
-    <string name="set_humidity" formatted="false">Indoor relative humidity, %</string>
     <string name="set_building_help" formatted="false">Blue: below the dew point (condensation). Pink: surface RH over 80% (mold risk, EN ISO 13788). Green: surface RH over 70%, watch it. fRsi needs at least 10 C between inside and outside, steady for hours. The ambient air temperature is also the electrical reference and the camera\'s ambient correction.</string>
-    <string name="set_elec_help" formatted="false">Severity after NETA MTS Table 100.18. Ambient air is the ambient air temperature set in Building diagnostics. Compare components under similar load. The full-load figure is an estimate, unreliable under 40% load.</string>
+    <string name="set_elec_help" formatted="false">Severity after NETA MTS Table 100.18. The ambient air is the same value as in Building. Compare components under similar load. The full-load figure is an estimate, unreliable under 40% load.</string>
     <string name="set_updates">Updates</string>
     <string name="set_upd_check">Check for updates at start</string>
     <string name="set_upd_beta">Beta updates</string>
@@ -127,19 +100,8 @@
     <string name="pro_rh">Humidity</string>
     <string name="pro_out">Outdoor air</string>
     <string name="pro_load">Load</string>
-    <string name="desc_less">Decrease %1$s</string>
-    <string name="desc_more">Increase %1$s</string>
-    <string name="cold_above">Coldest point %1$s, surface RH %2$.0f%%, %3$s above the dew point\n</string>
-    <string name="cold_below">Coldest point %1$s, surface RH %2$.0f%%, %3$s below the dew point\n</string>
-    <string name="spot_rh">Spot %1$s, surface RH %2$.0f%%\n</string>
-    <string name="verdict_dew">CONDENSATION: %1$.1f%% of the image is below the dew point\n</string>
-    <string name="verdict_mold">MOLD RISK: %1$.1f%% of the image has surface RH over 80%%\n</string>
-    <string name="verdict_watch">Humid surface, watch it: %1$.1f%% of the image has surface RH over 70%%\n</string>
-    <string name="verdict_ok">No condensation or mold risk\n</string>
-    <string name="elec_no_areas">Electrical: no areas yet. Measure tab > Areas: drag a box or tap a point on each component.\n</string>
-    <string name="elec_need_second">Electrical: area 1 is the reference. Add a second area on the component to inspect, or compare with ambient air.\n</string>
-    <string name="pro_off">Building: dew point, condensation and mold risk. Electrical: temperature rise of each area and severity.</string>
-    <string name="at_full_load">" (about %1$s at full load)"</string>
+    <string name="elec_no_areas">Tap Areas, then drag a box or tap a point on each component.</string>
+    <string name="elec_need_second">Area 1 is the reference. Add a second area on the component to inspect, or compare with the ambient air.</string>
     <string-array name="severity">
         <item>ok</item>
         <item>possible deficiency</item>
@@ -193,5 +155,83 @@
         <item>Oxidised copper 0.65</item>
         <item>Stainless steel 0.16</item>
         <item>Oxidised aluminium 0.30</item>
+    </string-array>
+    <string name="desc_ruler">Color scale from %1$s to %2$s</string>
+    <string name="desc_ruler_threshold">Threshold %1$s, scale up to %2$s. Drag to change it.</string>
+    <string name="view_flat">Flat</string>
+    <string name="view_relief">Relief</string>
+    <string name="btn_image">Image</string>
+    <string name="btn_video">Video</string>
+    <string name="desc_photo">Take a photo</string>
+    <string name="above_glass">Above the glass</string>
+    <string name="alarm_set">Set alarm</string>
+    <string name="alarm_active">Alarm on</string>
+    <string name="connect_title">Connect the thermal camera</string>
+    <string name="connect_text">Plug it into the USB-C port and allow access. The image opens by itself.</string>
+    <string name="connecting_text">Allow access if Android asks for it.</string>
+    <string name="warm_title">Warming up</string>
+    <string name="warm_text">The sensor calibrates by itself in a few seconds. Temperatures appear only once they can be trusted.</string>
+    <string name="connect_help">Not recognised?</string>
+    <string name="help_text">Unplug the camera and plug it back in, then allow both the camera permission and the USB access.\n\nThe phone must support USB accessories (OTG); on some phones it has to be switched on in the system settings.\n\nIf the image never appears, the camera may not be a Tiny1-C model.\n\nStatus: %1$s</string>
+    <string name="v_dew">Condensation and mold risk</string>
+    <string name="v_mold">Mold risk</string>
+    <string name="v_watch">Humid surface</string>
+    <string name="v_ok">No risk</string>
+    <string name="b_mold">%1$s of the image is below the mold limit.</string>
+    <string name="b_watch">%1$s of the image has over 70%% surface humidity.</string>
+    <string name="b_margin">The coldest point is %1$s above the dew point.</string>
+    <string name="b_frsi">fRsi %1$s, at least %2$s needed.</string>
+    <string name="b_invalid">A reliable fRsi needs 10 °C between inside and outside.</string>
+    <string name="key_dew">Condensation below %1$s</string>
+    <string name="key_mold">Mold below %1$s</string>
+    <string name="e_mark">Mark the components</string>
+    <string name="e_detail">Area %1$d is %2$s above %3$s.</string>
+    <string name="e_level">Area %1$d is not warmer than %2$s.</string>
+    <string name="e_vs_area">area 1</string>
+    <string name="e_vs_air">the ambient air</string>
+    <string name="e_full">About %1$s at full load.</string>
+    <string name="e_rough" formatted="false">A rough estimate under 40% load.</string>
+    <string name="b_humid">Surface humidity: %1$s at the coldest point, %2$s at the spot.</string>
+    <string name="e_rate">Maximum rising %1$s per minute.</string>
+    <string name="ref_area1">Area 1</string>
+    <string name="desc_severity">Severity %1$d of 4</string>
+    <string name="m_running">Running for %1$s</string>
+    <string name="m_idle">Monitoring is off</string>
+    <string name="img_range">Range</string>
+    <string name="img_noise">Noise reduction</string>
+    <string name="img_calibrate">Calibrate</string>
+    <string name="img_up_to">Up to %1$s</string>
+    <string name="img_grey">In Building the image stays grey: colors mark only the risks.</string>
+    <string name="s_camera">Thermal camera</string>
+    <string name="s_connected">Connected, %1$.0f fps</string>
+    <string name="s_corrections">Measurement corrections</string>
+    <string name="s_corr_now">Emissivity %1$s, at %2$s m</string>
+    <string name="s_alarm">Alarm</string>
+    <string name="s_above">Above %1$s</string>
+    <string name="s_off">Off</string>
+    <string name="s_every">Every %1$d s</string>
+    <string name="s_photo_every">photo every %1$d min</string>
+    <string name="s_pin">with PIN</string>
+    <string name="s_no_pin">no PIN</string>
+    <string name="s_background">Keeps running with the screen off</string>
+    <string name="s_foreground">Runs while it is open</string>
+    <string name="s_version">Version %1$s</string>
+    <string name="s_back">Back</string>
+    <string-array name="severity_title">
+        <item>No anomaly</item>
+        <item>Possible deficiency</item>
+        <item>Probable deficiency</item>
+        <item>Monitor, plan repair</item>
+        <item>Major, repair now</item>
+    </string-array>
+    <string-array name="palettes">
+        <item>Iron</item>
+        <item>Rainbow</item>
+        <item>White hot</item>
+        <item>Black hot</item>
+        <item>Lava</item>
+        <item>Arctic</item>
+        <item>Medical</item>
+        <item>Red hot spots</item>
     </string-array>
 </resources>

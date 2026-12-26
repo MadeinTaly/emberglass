@@ -5,16 +5,10 @@
     <string name="lbl_spot">Punto</string>
     <string name="lbl_center">Centro</string>
     <string name="tab_measure">Misura</string>
-    <string name="tab_pro">Pro</string>
     <string name="tab_monitor">Monitor</string>
-    <string name="tab_info">Info</string>
-    <string name="btn_photo">Foto</string>
-    <string name="btn_rec">● Reg</string>
     <string name="btn_rotate90">Ruota 90°</string>
     <string name="btn_settings">Impostazioni</string>
-    <string name="btn_palette">Palette</string>
     <string name="btn_contrast">Contrasto</string>
-    <string name="btn_ffc">Otturatore FFC</string>
     <string name="btn_areas">Aree</string>
     <string name="btn_clear_areas">Cancella aree</string>
     <string name="btn_mirror">Specchia</string>
@@ -22,8 +16,6 @@
     <string name="btn_electrical">Elettrico</string>
     <string name="btn_start_monitoring">Avvia monitoraggio</string>
     <string name="btn_stop_monitoring">Ferma monitoraggio</string>
-    <string name="note_range">Intervallo: alta sensibilità fino a 150 °C, oppure fino a 550 °C per oggetti molto caldi. Al cambio la camera si ricalibra per qualche secondo.</string>
-    <string name="note_pro">Imposta i valori delle modalità attive. Il resto è nelle Impostazioni.</string>
     <string name="toast_photo_saved">Foto salvata: JPEG + TIFF radiometrico</string>
     <string name="battery_title">Esecuzione in background</string>
     <string name="battery_allow">Consenti</string>
@@ -35,10 +27,6 @@
     <string name="record_video">Registra video</string>
     <string name="contrast_detail">Dettaglio</string>
     <string name="contrast_linear">Lineare</string>
-    <string name="reference">"  (riferimento)"</string>
-    <string name="mold_risk_caps">RISCHIO MUFFA</string>
-    <string name="fine">ok</string>
-    <string name="envelope_invalid">Differenza interno-esterno sotto 10 C: fRsi non affidabile\n</string>
     <string name="monitor_idle">Registra ogni area in un CSV, anche a schermo spento.</string>
     <string name="set_units">Unità</string>
     <string name="set_celsius">Celsius °C</string>
@@ -49,31 +37,21 @@
     <string name="set_mark_center">Segna il centro</string>
     <string name="set_mark_spot">Segna il punto toccato</string>
     <string name="set_scale_bar">Barra della scala colori</string>
-    <string name="set_equalize">Contrasto a dettaglio migliorato (equalizzazione dell\'istogramma; spento = lineare)</string>
     <string name="set_mirror">Specchia l\'immagine (camera rivolta verso di te)</string>
-    <string name="set_clear_areas">Cancella le aree di misura</string>
     <string name="set_alarm">Allarme di temperatura</string>
     <string name="set_alarm_on">Evidenzia tutto sopra la soglia, vibra in caso di allarme e avvisa con una notifica se l\'app è in background</string>
     <string name="set_threshold">Soglia</string>
-    <string name="set_color_scale">Scala colori</string>
     <string name="set_range_lock">Blocca la scala (altrimenti automatica)</string>
     <string name="set_scale_from">Scala da</string>
     <string name="set_scale_to">Scala fino a</string>
-    <string name="set_corrections">Correzioni di misura (inviate alla camera)</string>
+    <string name="set_corrections">Inviate alla camera, che le applica a ogni lettura.</string>
     <string name="set_emissivity">Emissività, da 0.01 a 1</string>
     <string name="set_reflected">Temperatura riflessa</string>
     <string name="set_distance">Distanza dall\'oggetto, m</string>
     <string name="set_material">Materiale (imposta l\'emissività)</string>
     <string name="set_choose_material">Scegli un materiale...</string>
-    <string name="set_building">Diagnostica edilizia</string>
-    <string name="set_building_on">Mostra condensa e rischio muffa, calcola fRsi</string>
-    <string name="set_indoor_air">Temperatura ambiente (aria interna)</string>
-    <string name="set_outdoor_air">Temperatura dell\'aria esterna</string>
-    <string name="set_electrical">Ispezione elettrica</string>
-    <string name="set_elec_on">Sovratemperatura di ogni area e gravità</string>
     <string name="set_ref_area1">Confronta con l\'area 1 (componente simile)</string>
     <string name="set_ref_ambient">Confronta con l\'aria ambiente</string>
-    <string name="set_load">Carico dell\'impianto, % (da 10 a 100)</string>
     <string name="set_rate_alarm">Allarme di velocità: massima che sale più di, al minuto (0 = spento)</string>
     <string name="set_monitoring">Monitoraggio</string>
     <string name="set_log_every">Registra ogni, secondi</string>
@@ -89,7 +67,7 @@
     <string name="set_done">Fine</string>
     <string name="desc_trend">Andamento della temperatura della sessione di monitoraggio</string>
     <string name="trend_collecting">Raccolta dei primi campioni...</string>
-    <string name="trend_empty">Premi Avvia monitoraggio per registrare un andamento.</string>
+    <string name="trend_empty">Avvia il monitoraggio per disegnare un andamento.</string>
     <string name="desc_thermal">Immagine termica. Tocca per misurare un punto.</string>
     <string name="toast_video_saved">Video salvato, %1$d:%2$02d, %3$s</string>
     <string name="toast_recording">Registrazione (%1$s)</string>
@@ -97,21 +75,16 @@
     <string name="toast_photo_failed">Foto non riuscita: %1$s</string>
     <string name="alarm_above">ALLARME: sopra %1$s</string>
     <string name="region_line">%1$d  min %2$s  max %3$s  media %4$s</string>
-    <string name="region_rh">"  UR %1$.0f%%"</string>
+    <string name="region_rh">"  UR %1$s"</string>
     <string name="risk">" RISCHIO"</string>
-    <string name="dew_point">Punto di rugiada %1$s, limite muffa %2$s, limite di attenzione 70%% %3$s\n</string>
-    <string name="frsi_coldest">fRsi minimo %1$s, richiesto %2$s: %3$s\n</string>
-    <string name="max_rising">Massima in aumento %1$.1f %2$s/min\n</string>
     <string name="monitor_active">Registrati %1$d campioni, ogni %2$d s</string>
     <string name="info_camera">\nCamera %1$.0f fps, elaborati %2$.0f fps, rendering %3$s</string>
     <string name="sensor_counter">\nContatore sensore %1$d</string>
-    <string name="trend_shown">%1$s visualizzati</string>
     <string name="trend_area">Area %1$d</string>
     <string name="a_number">un numero</string>
     <string name="battery_message">Per lo streaming a schermo spento e il monitoraggio per ore, il risparmio energetico deve lasciare attiva Emberglass. Consentilo nella schermata successiva. Su telefoni vivo, Xiaomi, Huawei e simili apri anche le impostazioni dell\'app e consenti un consumo elevato in background.</string>
-    <string name="set_humidity" formatted="false">Umidità relativa interna, %</string>
     <string name="set_building_help" formatted="false">Blu: sotto il punto di rugiada (condensa). Rosa: UR superficiale oltre l\'80% (rischio muffa, EN ISO 13788). Verde: UR superficiale oltre il 70%, da tenere d\'occhio. fRsi richiede almeno 10 C tra interno ed esterno, stabili per ore. La temperatura ambiente è anche il riferimento elettrico e la correzione ambiente della camera.</string>
-    <string name="set_elec_help" formatted="false">Gravità secondo NETA MTS Tabella 100.18. L\'aria ambiente è la temperatura ambiente impostata in Diagnostica edilizia. Confronta componenti con carico simile. Il valore a pieno carico è una stima, poco affidabile sotto il 40% di carico.</string>
+    <string name="set_elec_help" formatted="false">Gravità secondo NETA MTS Tabella 100.18. L\'aria ambiente è lo stesso valore di Edilizia. Confronta componenti con carico simile. Il valore a pieno carico è una stima, poco affidabile sotto il 40% di carico.</string>
     <string name="set_updates">Aggiornamenti</string>
     <string name="set_upd_check">Controlla aggiornamenti all\'avvio</string>
     <string name="set_upd_beta">Aggiornamenti beta</string>
@@ -127,19 +100,8 @@
     <string name="pro_rh">Umidità</string>
     <string name="pro_out">Aria esterna</string>
     <string name="pro_load">Carico</string>
-    <string name="desc_less">Diminuisci %1$s</string>
-    <string name="desc_more">Aumenta %1$s</string>
-    <string name="cold_above">Punto più freddo %1$s, UR superficiale %2$.0f%%, %3$s sopra il punto di rugiada\n</string>
-    <string name="cold_below">Punto più freddo %1$s, UR superficiale %2$.0f%%, %3$s sotto il punto di rugiada\n</string>
-    <string name="spot_rh">Punto %1$s, UR superficiale %2$.0f%%\n</string>
-    <string name="verdict_dew">CONDENSA: il %1$.1f%% dell\'immagine è sotto il punto di rugiada\n</string>
-    <string name="verdict_mold">RISCHIO MUFFA: il %1$.1f%% dell\'immagine ha UR superficiale oltre l\'80%%\n</string>
-    <string name="verdict_watch">Superficie umida, da tenere d\'occhio: il %1$.1f%% dell\'immagine ha UR superficiale oltre il 70%%\n</string>
-    <string name="verdict_ok">Nessun rischio di condensa o muffa\n</string>
-    <string name="elec_no_areas">Elettrico: nessuna area. Scheda Misura > Aree: trascina un riquadro o tocca un punto su ogni componente.\n</string>
-    <string name="elec_need_second">Elettrico: l\'area 1 è il riferimento. Aggiungi una seconda area sul componente da controllare, oppure confronta con l\'aria ambiente.\n</string>
-    <string name="pro_off">Edilizia: punto di rugiada, condensa e rischio muffa. Elettrico: sovratemperatura di ogni area e gravità.</string>
-    <string name="at_full_load">" (circa %1$s a pieno carico)"</string>
+    <string name="elec_no_areas">Premi Aree, poi trascina un riquadro o tocca un punto su ogni componente.</string>
+    <string name="elec_need_second">L\'area 1 è il riferimento. Aggiungi una seconda area sul componente da controllare, o confronta con l\'aria ambiente.</string>
     <string-array name="severity">
         <item>ok</item>
         <item>possibile difetto</item>
@@ -193,5 +155,83 @@
         <item>Rame ossidato 0.65</item>
         <item>Acciaio inox 0.16</item>
         <item>Alluminio ossidato 0.30</item>
+    </string-array>
+    <string name="desc_ruler">Scala dei colori da %1$s a %2$s</string>
+    <string name="desc_ruler_threshold">Soglia %1$s, scala fino a %2$s. Trascina per cambiarla.</string>
+    <string name="view_flat">Piano</string>
+    <string name="view_relief">Rilievo</string>
+    <string name="btn_image">Immagine</string>
+    <string name="btn_video">Video</string>
+    <string name="desc_photo">Scatta una foto</string>
+    <string name="above_glass">Sopra il vetro</string>
+    <string name="alarm_set">Attiva allarme</string>
+    <string name="alarm_active">Allarme attivo</string>
+    <string name="connect_title">Collega la termocamera</string>
+    <string name="connect_text">Inseriscila nella porta USB-C e consenti l\'accesso. L\'immagine si apre da sola.</string>
+    <string name="connecting_text">Consenti l\'accesso se Android lo chiede.</string>
+    <string name="warm_title">Si sta scaldando</string>
+    <string name="warm_text">Il sensore si tara da solo in pochi secondi. Le temperature compaiono solo quando sono affidabili.</string>
+    <string name="connect_help">Non viene riconosciuta?</string>
+    <string name="help_text">Scollega e ricollega la termocamera, poi consenti sia il permesso fotocamera sia l\'accesso USB.\n\nIl telefono deve supportare gli accessori USB (OTG); su alcuni va attivato nelle impostazioni di sistema.\n\nSe l\'immagine non compare mai, la termocamera potrebbe non essere un modello Tiny1-C.\n\nStato: %1$s</string>
+    <string name="v_dew">Condensa e rischio muffa</string>
+    <string name="v_mold">Rischio muffa</string>
+    <string name="v_watch">Superficie umida</string>
+    <string name="v_ok">Nessun rischio</string>
+    <string name="b_mold">Il %1$s dell\'immagine è sotto il limite della muffa.</string>
+    <string name="b_watch">Il %1$s dell\'immagine supera il 70%% di umidità superficiale.</string>
+    <string name="b_margin">Il punto più freddo è %1$s sopra la rugiada.</string>
+    <string name="b_frsi">fRsi %1$s, serve almeno %2$s.</string>
+    <string name="b_invalid">Per un fRsi affidabile servono 10 °C tra dentro e fuori.</string>
+    <string name="key_dew">Condensa sotto %1$s</string>
+    <string name="key_mold">Muffa sotto %1$s</string>
+    <string name="e_mark">Segna i componenti</string>
+    <string name="e_detail">L\'area %1$d è %2$s sopra %3$s.</string>
+    <string name="e_level">L\'area %1$d non è più calda di %2$s.</string>
+    <string name="e_vs_area">l\'area 1</string>
+    <string name="e_vs_air">l\'aria ambiente</string>
+    <string name="e_full">A pieno carico sarebbero circa %1$s.</string>
+    <string name="e_rough" formatted="false">Stima poco affidabile sotto il 40% di carico.</string>
+    <string name="b_humid">Umidità superficiale: %1$s nel punto più freddo, %2$s nel punto misurato.</string>
+    <string name="e_rate">Massima in aumento di %1$s al minuto.</string>
+    <string name="ref_area1">Area 1</string>
+    <string name="desc_severity">Gravità %1$d su 4</string>
+    <string name="m_running">In corso da %1$s</string>
+    <string name="m_idle">Monitoraggio fermo</string>
+    <string name="img_range">Portata</string>
+    <string name="img_noise">Riduzione rumore</string>
+    <string name="img_calibrate">Tara ora</string>
+    <string name="img_up_to">Fino a %1$s</string>
+    <string name="img_grey">In Edilizia l\'immagine resta grigia: i colori segnano solo i rischi.</string>
+    <string name="s_camera">Termocamera</string>
+    <string name="s_connected">Collegata, %1$.0f fps</string>
+    <string name="s_corrections">Correzioni di misura</string>
+    <string name="s_corr_now">Emissività %1$s, a %2$s m</string>
+    <string name="s_alarm">Allarme</string>
+    <string name="s_above">Sopra %1$s</string>
+    <string name="s_off">Spento</string>
+    <string name="s_every">Ogni %1$d s</string>
+    <string name="s_photo_every">foto ogni %1$d min</string>
+    <string name="s_pin">con PIN</string>
+    <string name="s_no_pin">senza PIN</string>
+    <string name="s_background">Attiva anche a schermo spento</string>
+    <string name="s_foreground">Attiva finché è aperta</string>
+    <string name="s_version">Versione %1$s</string>
+    <string name="s_back">Indietro</string>
+    <string-array name="severity_title">
+        <item>Nessuna anomalia</item>
+        <item>Possibile difetto</item>
+        <item>Difetto probabile</item>
+        <item>Da monitorare</item>
+        <item>Grave, ripara subito</item>
+    </string-array>
+    <string-array name="palettes">
+        <item>Ferro</item>
+        <item>Arcobaleno</item>
+        <item>Bianco caldo</item>
+        <item>Nero caldo</item>
+        <item>Lava</item>
+        <item>Artico</item>
+        <item>Medico</item>
+        <item>Punti rossi</item>
     </string-array>
 </resources>

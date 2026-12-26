@@ -7,7 +7,7 @@ Thanks for wanting to help.
 The app is developed on one camera (USB ID `0bda:5840`). If you own another Tiny1-C based camera, such as an InfiRay P2 Pro or Topdon TC001 (`0bda:5830`), a report helps a lot, good or bad. Please include:
 - the camera model and its USB ID
 - the phone model and Android version
-- the status text from the Info tab
+- the status text from Settings › Phone
 - what works, what doesn't, and `adb logcat` output if something fails
 
 ## Bug reports

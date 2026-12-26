@@ -10,15 +10,15 @@
 
 An Android app for USB-C thermal cameras built on the InfiRay Tiny1-C module (256×192, 25 fps). It reads the camera's full radiometric data, draws it on the GPU, and streams it to any browser on your network, with tools for building diagnostics, electrical inspection and long-term monitoring.
 
-The APK is about 230 KB. It is plain Java and OpenGL ES, plus a few hundred lines of C that read the camera directly through Linux usbfs. There is no vendor SDK, and Google services are not required.
+The APK is about 360 KB. It is plain Java and OpenGL ES, plus a few hundred lines of C that read the camera directly through Linux usbfs. There is no vendor SDK, and Google services are not required.
 
 <p align="center">
-  <img src="docs/phone-portrait.png" width="34%" alt="Phone in portrait: building diagnostics with mold-risk pixels in pink and two measurement areas">
-  <img src="docs/web.png" width="62%" alt="The web page: live radiometric view, measurement areas, readings and controls">
+  <img src="docs/phone-portrait.png" width="34%" alt="Relief view in Building: the corner of a room with its cold edges flooded in pink up to the mold limit">
+  <img src="docs/web.png" width="62%" alt="The web page: live radiometric view with the risks in color, readings and controls">
 </p>
-<p align="center"><img src="docs/phone-landscape.png" width="90%" alt="Landscape: full-screen viewfinder with the controls at the side"></p>
+<p align="center"><img src="docs/phone-landscape.png" width="90%" alt="Landscape: the image with readings and modes on the left, color scale and camera buttons on the right"></p>
 
-*Screenshots: frames recorded from a real camera, replayed on an Android emulator.*
+*Screenshots: the app on an Android emulator, playing simulated scenes.*
 
 ## Supported cameras
 
@@ -31,13 +31,18 @@ Other Tiny1-C based cameras with a `256x384` YUYV stream will probably work too.
 
 ## Features
 
+**Relief**
+- One tap turns the flat image into a relief: the warmer, the higher. Drag to turn it, pinch to come closer, tap to measure.
+- A sheet of glass marks the threshold: the alarm temperature in Measure, the mold limit in Building, the reference in Electrical. Drag the threshold on the color scale and the glass moves.
+- The cut sides of the relief show the color scale. Drawn with the same OpenGL ES as the flat image, no 3D library.
+
 **Image**
 - GPU rendering: the 16-bit temperature field goes to the GPU every frame. Bicubic upscaling, palettes, contrast curve and isotherms all run in a shader.
 - Detail-enhanced contrast (plateau histogram equalization, as in professional cameras) or linear.
 - Eight palettes: iron, rainbow, white hot, black hot, lava, arctic, medical, red hot spots.
 - Isotherm alarm: everything above a threshold is painted in the alarm color, and the phone vibrates; with the app in the background it also sends a notification with sound. The color scale is automatic or locked to a fixed range.
-- All four phone orientations. Each orientation remembers its own image rotation, set with Rotate 90° in the Measure tab. Mirror for a camera that faces you.
-- Portrait shows large readings under the image. Landscape works like a camera: full-screen image, readings at the side, controls in a column, tabs in a faded sheet.
+- All four phone orientations. Each orientation remembers its own image rotation, set with Rotate 90° under Image. Mirror for a camera that faces you.
+- Portrait shows the color scale as a ruler under the image, then the readings. Landscape works like a camera: readings and modes on the left, color scale and buttons on the right. Tap the open mode again to close its panel.
 
 **Measuring**
 - Max, min, center and a tap-to-measure spot.
@@ -50,8 +55,8 @@ Other Tiny1-C based cameras with a `256x384` YUYV stream will probably work too.
 - The camera's own start-up calibration is detected and shown as warming up, never as wrong temperatures.
 
 **Building diagnostics**
-- Pixels at or below the dew point are shown in blue (condensation). Pixels where the surface humidity would exceed 80% are shown in pink (mold risk, EN ISO 13788), and over 70% in green (worth watching). The share of the image at risk is shown on screen.
-- One ambient air temperature drives the dew point, the electrical reference and the camera correction. Air, humidity and load are set in the Pro tab.
+- The image turns grey, so the only colors on it are the risks. Pixels at or below the dew point are shown in blue (condensation). Pixels where the surface humidity would exceed 80% are shown in pink (mold risk, EN ISO 13788), and over 70% in green (worth watching). The share of the image at risk is shown on screen.
+- One ambient air temperature drives the dew point, the electrical reference and the camera correction. Air, humidity and load are set with a ring you drag, or typed: tap the chosen value again.
 - Surface humidity at the coldest point, the spot and each area, and the margin over the dew point, also when nothing is at risk.
 - Temperature factor fRsi for the coldest point and each area, compared with the minimum the air conditions require.
 - A warning when inside and outside differ by less than 10 °C, too little for a reliable survey (EN 13187).
@@ -75,7 +80,7 @@ Other Tiny1-C based cameras with a `256x384` YUYV stream will probably work too.
 
 ## Web interface
 
-The Info tab on the phone shows its address, for example `http://192.168.1.20:8080` (the next free port up to 8084 when another app holds 8080). The page is in English or Italian, after the browser's language. The page receives the radiometric data over a WebSocket and draws it with WebGL, so hovering over the image shows the temperature of any pixel. The whole interface fits the window, with the viewer always visible.
+Settings › Web on the phone shows its address, for example `http://192.168.1.20:8080` (the next free port up to 8084 when another app holds 8080). The page is in English or Italian, after the browser's language. The page receives the radiometric data over a WebSocket and draws it with WebGL, so hovering over the image shows the temperature of any pixel. The whole interface fits the window, with the viewer always visible.
 
 | Path | What |
 |---|---|
@@ -147,7 +152,7 @@ With no camera attached, the app plays `Android/data/app.emberglass/files/replay
 
 **Monitoring or streaming stops in the background.** Only monitoring and *Keep streaming with the screen off* keep the app running; leaving the app otherwise stops the camera and the web server. Allow the battery optimisation exemption when asked; the app asks again when you turn either on, and *Settings → Battery saver* opens the prompt at any time. On vivo, Xiaomi, Huawei, OPPO and similar phones, also allow background activity or high background power use for Emberglass in the app's system settings, and lock it in the recent apps list if the phone offers it.
 
-**The web page is not reachable.** The phone and the computer must be on the same network, and the address in the Info tab must be the phone's Wi-Fi address (with mobile data only, or on guest Wi-Fi with client isolation, it will not work). Use `http://`, not `https://`, and the port shown there. Beyond 32 connections at once, or 8 from one computer (streams and tabs), the server answers "too many connections": close unused tabs. Connections from outside the local network are dropped, and a public host name needs the PIN. With a PIN set, add `?pin=…` to the URL; a PIN page answers otherwise. If the page loads but buttons do nothing, *Allow control from the browser* is off on the phone, or the page was opened through a public host name without the PIN: open it by the phone's IP address.
+**The web page is not reachable.** The phone and the computer must be on the same network, and the address in Settings › Web must be the phone's Wi-Fi address (with mobile data only, or on guest Wi-Fi with client isolation, it will not work). Use `http://`, not `https://`, and the port shown there. Beyond 32 connections at once, or 8 from one computer (streams and tabs), the server answers "too many connections": close unused tabs. Connections from outside the local network are dropped, and a public host name needs the PIN. With a PIN set, add `?pin=…` to the URL; a PIN page answers otherwise. If the page loads but buttons do nothing, *Allow control from the browser* is off on the phone, or the page was opened through a public host name without the PIN: open it by the phone's IP address.
 
 ### Home Assistant
 
@@ -182,7 +187,7 @@ InfiRay, P2 Pro and Topdon are trademarks of their respective owners. This proje
 ## Credits
 
 - Interface theme: Arcade, from the Hallmark design system.
-- Fonts: [Bungee](https://github.com/djrrb/Bungee), [Chivo](https://github.com/Omnibus-Type/Chivo) and [Silkscreen](https://github.com/googlefonts/silkscreen).
+- Font: [Archivo](https://github.com/Omnibus-Type/Archivo).
 - Camera protocol notes: the community work collected in [HARDWARE.md](HARDWARE.md), in particular P2Pro-Viewer by LeoDJ, and p2-viewer by lbatalha and stanelie.
 
 ## License and credit
