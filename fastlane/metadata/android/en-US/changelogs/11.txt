@@ -1,0 +1,7 @@
+- New interface, in greys: color is left to temperatures
+- Relief view: the warmer the higher, with a sheet of glass at the threshold
+- The color scale is a ruler; drag it to set the alarm
+- A lens ring to set air, humidity and load
+- Building and Electrical start with a verdict in words
+- Palettes previewed on your own image
+- Settings by topic

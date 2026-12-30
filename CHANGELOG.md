@@ -2,6 +2,10 @@
 
 User-visible changes. Versions match the releases on GitHub.
 
+## 1.0.0 (2026-12-30)
+
+The new interface leaves beta. No changes since 0.9.0-beta.1: coming from 0.8.0, see the list below.
+
 ## 0.9.0-beta.1 (2026-12-26)
 
 A new interface. Beta: tried on an emulator with simulated scenes, not yet with a real camera.
